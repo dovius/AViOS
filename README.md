@@ -2,6 +2,8 @@
 
 Use a jailbroken iPhone as a field monitor and recorder for an analog camcorder. Connect a USB capture device, check the picture and stereo levels, then save a QuickTime movie on the phone.
 
+**Tested on an iPhone 7 with a Nedis VGRRU101BK.** We recorded short clips with both video and audio. We haven’t checked sync over a full tape.
+
 [**Download 2.1 for rootless iOS (.deb)**](https://github.com/dovius/LiveViewUSB/raw/refs/heads/main/downloads/LiveViewUSB_2.1-1_iphoneos-arm64.deb) · [Illustrated setup guide (PDF)](downloads/LiveViewUSB-Guide.pdf) · [Full project with source (ZIP)](https://github.com/dovius/LiveViewUSB/archive/refs/heads/main.zip)
 
 Inspired by [Danylo Kostyshyn’s LiveView](https://github.com/danylokos/LiveView) and [his article on USB camera access](https://danylokos.github.io/0x05/). LiveView USB is an independent implementation. It uses its own app code and package identifier.
@@ -12,11 +14,9 @@ Inspired by [Danylo Kostyshyn’s LiveView](https://github.com/danylokos/LiveVie
 
 ## What you need
 
-- **Phone** — The target is an iPhone 7 on iOS 15.0.2 with Dopamine rootless. The installer uses `iphoneos-arm64` and requires an active jailbreak.
+- **Phone** — The test phone ran iOS 15.0.2 with Dopamine rootless. The installer uses `iphoneos-arm64` and requires an active jailbreak.
 - **Capture device** — A powered Lightning to USB camera adapter and a grabber with an accessible USB Video Class (UVC) interface. USB sound also needs a separate audio input that iOS recognizes.
 - **Camera** — Composite video and analog audio outputs. The [wiring guide](docs/guide.md#first-recording) covers the Panasonic AG-455 and Canon MV650i with a Nedis VGRRU101BK.
-
-**Hardware testing is still needed.** Version 2.1 passed Mac tests with simulated inputs. The complete iPhone, adapter and Nedis setup still needs a recording and playback check. Try ten seconds before committing to a whole tape.
 
 ## Make your first recording
 

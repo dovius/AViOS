@@ -2,9 +2,11 @@
 
 [Project and credits](../README.md) · [Illustrated guide](../downloads/LiveViewUSB-Guide.pdf) · [USB error codes](../downloads/Extras/Help.txt)
 
-The reference setup is an iPhone 7 on **iOS 15.0.2 with Dopamine rootless**, a powered Lightning to USB camera adapter and a Nedis VGRRU101BK. The interface is in English. iOS supplies its own permission, playback and share screens.
+**We recorded short clips with video and audio** on an iPhone 7 running **iOS 15.0.2 with Dopamine rootless**, using a powered Lightning to USB camera adapter and a Nedis VGRRU101BK. Before transferring a full tape, [check sync](#audio-and-video-timing) at the start and end of a longer test recording.
 
-**Try a short recording first.** The app has been tested on a Mac with simulated USB and audio inputs. Your grabber needs an accessible UVC video interface and, for RCA sound, a USB audio input recognized by iOS. The [Nedis guide](https://cdn.nedis.com/datasheets/VGRRU101BK_MAN_COMP_0122_web.PDF#page=1) covers desktop capture. The full phone setup still needs a hardware test.
+Your grabber needs an accessible UVC video interface and, for RCA sound, a USB audio input recognized by iOS. The [Nedis guide](https://cdn.nedis.com/datasheets/VGRRU101BK_MAN_COMP_0122_web.PDF#page=1) covers desktop capture.
+
+The interface is in English. iOS supplies its own permission, playback and share screens.
 
 ## Updating to 2.1
 

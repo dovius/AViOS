@@ -1,8 +1,8 @@
 LiveView USB 2.1  |    iPhone 7    |    iOS 15.0.2    |    Dopamine rootless
 
 Open LiveViewUSB-Guide.pdf first. Only the .deb needs to go on the phone.
-This build has been checked on a Mac with simulated inputs. Please do a
-short test with the actual grabber before relying on it for a long take.
+We recorded short clips with video and audio on an iPhone 7 with a Nedis
+VGRRU101BK. Check sync on a longer test recording before copying a full tape.
 
 INSTALL OR UPDATE
 

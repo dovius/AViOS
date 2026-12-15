@@ -1,0 +1,9 @@
+Package: lt.gytukas.liveviewusb
+Name: LiveView USB
+Version: 2.1-1
+Architecture: iphoneos-arm64
+Depends: firmware (>= 15.0), uikittools
+Maintainer: LiveView USB local build
+Section: Multimedia
+Description: Camcorder monitor and movie recorder for USB video capture on iPhone.
+ Monitor live audio levels and record a UVC picture with USB audio, iPhone mic or no audio on rootless iOS.

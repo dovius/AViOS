@@ -1,0 +1,4 @@
+#!/var/jb/bin/sh
+if [ "$1" = configure ]; then
+    /var/jb/usr/bin/uicache -p /var/jb/Applications/LiveViewUSB.app
+fi

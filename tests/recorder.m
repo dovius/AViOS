@@ -1,0 +1,259 @@
+// Run the actual recorder state machine on macOS with only the iOS input devices replaced.
+#import "Signal.h"
+#import "Recorder.h"
+#import <AVFoundation/AVFoundation.h>
+#include <sys/stat.h>
+
+static BOOL allowed, busy, active, noUSB, diskLow;
+static NSString *route;
+static int permissions;
+static __weak id<AVCaptureAudioDataOutputSampleBufferDelegate> sink;
+static dispatch_queue_t soundQueue;
+
+@interface TestDevice : NSObject
+@property NSString *portType;
+@property BOOL usesApplicationAudioSession, automaticallyConfiguresApplicationAudioSession;
+@end
+@implementation TestDevice
++ (instancetype)sharedInstance { static TestDevice *a; return a ?: (a=[self new]); }
++ (instancetype)port:(NSString *)name { TestDevice *d = [self new]; d.portType=name; return d; }
+- (NSArray *)availableInputs { return noUSB ? @[[TestDevice port:@"mic"]] :
+    @[[TestDevice port:@"mic"],[TestDevice port:@"usb"]]; }
+- (instancetype)currentRoute { return self; }
+- (NSArray<TestDevice *> *)inputs { return @[[TestDevice port:route]]; }
+- (NSString *)UID { return _portType; }
+- (NSString *)portName { return _portType; }
+- (NSInteger)maximumInputNumberOfChannels { return 2; }
+- (void)requestRecordPermission:(void (^)(BOOL))block { permissions++; block(allowed); }
+- (BOOL)setCategory:(id)c mode:(id)m options:(int)o error:(NSError **)e { return YES; }
+- (BOOL)setActive:(BOOL)b error:(NSError **)e { active=b; return YES; }
+- (BOOL)setActive:(BOOL)b withOptions:(int)o error:(NSError **)e { active=b; return YES; }
+- (BOOL)setPreferredInput:(TestDevice *)device error:(NSError **)e { route=device.portType; return YES; }
+- (BOOL)setPreferredInputNumberOfChannels:(int)n error:(NSError **)e { return YES; }
++ (instancetype)defaultDeviceWithMediaType:(id)t { return [self new]; }
++ (instancetype)deviceInputWithDevice:(TestDevice *)device error:(NSError **)e { return device; }
+- (BOOL)canAddInput:(id)i { return !busy; }
+- (BOOL)canAddOutput:(id)o { return YES; }
+- (void)addInput:(id)i {}
+- (void)addOutput:(id)o {}
+- (void)setSampleBufferDelegate:(id)d queue:(dispatch_queue_t)queue { if (queue) soundQueue=queue; sink=d; }
+- (void)startRunning {}
+- (void)stopRunning {}
+- (NSArray *)audioChannels { return @[]; }
+- (BOOL)running { return YES; }
+- (CMClockRef)synchronizationClock { return CMClockGetHostTimeClock(); }
+- (CMClockRef)masterClock { return CMClockGetHostTimeClock(); }
+@end
+
+#define AVAudioSession TestDevice
+#define AVAudioSessionPortDescription TestDevice
+#define AVAudioSessionCategoryRecord @"record"
+#define AVAudioSessionModeMeasurement @"measurement"
+#define AVAudioSessionPortUSBAudio @"usb"
+#define AVAudioSessionPortBuiltInMic @"mic"
+#define AVAudioSessionInterruptionNotification @"pause"
+#define AVAudioSessionRouteChangeNotification @"route"
+#define AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation 1
+#define AVCaptureDevice TestDevice
+#define AVCaptureDeviceInput TestDevice
+#define AVCaptureSession TestDevice
+#define AVCaptureAudioDataOutput TestDevice
+#import "../app/Recorder.m"
+
+@interface TestRecorder : LVRecorder
+@end
+static NSURL *home, *expectedDirectory;
+@implementation TestRecorder
++ (NSArray<NSURL *> *)clipDirectories {
+    return @[[home URLByAppendingPathComponent:@"Documents/LiveView Clips" isDirectory:YES],
+             [home URLByAppendingPathComponent:@"Library/Application Support/LiveView Clips" isDirectory:YES]];
+}
+- (BOOL)lowSpace { return diskLow; }
+@end
+
+static void feed(LVSound mode, int index, int mutedChannel, CMTime clock) {
+    dispatch_sync(soundQueue, ^{
+        assert([route isEqual:mode==LVUSB ? @"usb":@"mic"]);
+        CMSampleBufferRef s=tone(index,48000,mode==LVUSB?2:1);
+        if (mutedChannel>=0) {
+            CMBlockBufferRef block=CMSampleBufferGetDataBuffer(s);
+            char *raw=NULL;
+            assert(!CMBlockBufferGetDataPointer(block,0,NULL,NULL,&raw));
+            for (int i=0;i<1600;i++) ((int16_t *)raw)[i*2+mutedChannel]=0;
+        }
+        CMSampleTimingInfo timing={CMTimeMake(1,48000),clock,kCMTimeInvalid};
+        CMSampleBufferRef retimed=NULL;
+        assert(!CMSampleBufferCreateCopyWithNewTiming(NULL,s,1,&timing,&retimed));
+        [sink captureOutput:(id)TestDevice.sharedInstance didOutputSampleBuffer:retimed fromConnection:(id)TestDevice.sharedInstance];
+        CFRelease(retimed); CFRelease(s);
+    });
+}
+
+static void waitForInput(void) {
+    for (int i=0;i<1000 && !sink;i++) usleep(1000);
+    assert(sink);
+}
+
+static void checkFloatPCM(void) {
+    float data[8] = {0,0,.5f,-.5f,0,0,.125f,-.125f};
+    AudioStreamBasicDescription fmt = {.mSampleRate=44100,.mFormatID=kAudioFormatLinearPCM,
+        .mFormatFlags=kAudioFormatFlagIsFloat|kAudioFormatFlagIsPacked|kAudioFormatFlagIsNonInterleaved,
+        .mBitsPerChannel=32,.mFramesPerPacket=1,.mChannelsPerFrame=2,.mBytesPerPacket=4,.mBytesPerFrame=4};
+    CMAudioFormatDescriptionRef desc;
+    assert(!CMAudioFormatDescriptionCreate(NULL,&fmt,0,NULL,0,NULL,NULL,&desc));
+    CMBlockBufferRef block;
+    assert(!CMBlockBufferCreateWithMemoryBlock(NULL,data,sizeof(data),kCFAllocatorNull,NULL,0,sizeof(data),0,&block));
+    CMSampleBufferRef sample;
+    assert(!CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL,block,desc,4,kCMTimeZero,NULL,&sample));
+    float peaks[2]={0};
+    assert(inputPeaks(sample,&fmt,peaks));
+    assert(fabsf(peaks[0]-.8885f)<.001f && fabsf(peaks[1]-.6655f)<.001f);
+    CFRelease(sample); CFRelease(block); CFRelease(desc);
+    puts("OK   Planar Float32 audio, separate channel peaks at -6 and -18 dBFS");
+}
+
+static void checkPreview(void) {
+    TestRecorder *rec=[TestRecorder new];
+    __block BOOL done=NO;
+    [rec monitor:LVUSB completion:^(NSURL *file,NSString *notice) {
+        assert(!file && !notice && !active && !sink);
+        done=YES;
+    }];
+    waitForInput();
+    feed(LVUSB,0,-1,kCMTimeZero);
+    assert(rec.levels.updated>0 && !rec.levels.left && !rec.levels.right);
+    feed(LVUSB,15,1,kCMTimeZero);
+    assert(rec.levels.left>.9 && !rec.levels.right);
+    feed(LVUSB,0,-1,kCMTimeZero);
+    assert(rec.levels.left>.8);
+    usleep(1100000);
+    feed(LVUSB,15,0,kCMTimeZero);
+    assert(!rec.levels.left && rec.levels.right>.9);
+    assert(!rec.started && !rec.accepting && [rec.inputName containsString:@"2 ch · 48000 Hz"]);
+    assert(![NSFileManager.defaultManager fileExistsAtPath:home.path]);
+    [rec stop:nil];
+    NSDate *timeout=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (!done && timeout.timeIntervalSinceNow>0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    assert(done);
+    puts("OK   Standby meters, real PCM silence, left only, right only, decay, no file or directory");
+}
+
+static void runCase(LVSound mode, NSString *expected, BOOL shouldRecord) {
+    TestRecorder *rec=[TestRecorder new];
+    __block BOOL done=NO;
+    int count=permissions;
+    [rec monitor:mode completion:^(NSURL *file,NSString *notice) {
+        assert(!done && !active && !sink && NSThread.isMainThread);
+        assert(shouldRecord == !!file);
+        if (expected) assert([notice containsString:expected]);
+        else assert(!notice);
+        if (file) {
+            assert([file.URLByDeletingLastPathComponent.path isEqual:expectedDirectory.path]);
+            assert([[TestRecorder.clips valueForKey:@"path"] containsObject:file.path]);
+            NSData *movie=[NSData dataWithContentsOfURL:file];
+            assert(movie.length > 1000);
+            if (mode==LVUSB && [file.path containsString:@"Application Support"])
+                assert([movie writeToFile:@".build/standby.mov" atomically:YES]);
+            assert([NSFileManager.defaultManager removeItemAtURL:file error:nil]);
+        }
+        done=YES;
+    }];
+    if (shouldRecord && mode!=LVVideoOnly) {
+        waitForInput();
+        feed(mode,15,-1,CMClockGetTime(CMClockGetHostTimeClock()));
+        assert(rec.levels.left>.9 && rec.levels.right>.9 && !rec.accepting);
+    }
+    [rec recordWide:NO delayMS:0];
+    assert(permissions == count + (mode != LVVideoOnly));
+    if (shouldRecord) {
+        CGImageRef image = picture(YES);
+        for (int i=0;i<1000 && !(mode==LVVideoOnly ? rec.accepting : sink!=nil);i++) usleep(1000);
+        assert(mode==LVVideoOnly ? rec.accepting : sink!=nil);
+        for (int i=0;i<12;i++) {
+            CMTime clock=CMClockGetTime(CMClockGetHostTimeClock());
+            if (mode!=LVVideoOnly) feed(mode,i+9,-1,clock);
+            [rec receive:image at:clock];
+            usleep(33333);
+        }
+        CGImageRelease(image);
+        assert(rec.started && rec.elapsed > 0.2);
+        if (mode==LVUSB) {
+            dispatch_sync(soundQueue, ^{ route=@"mic"; });
+            [NSNotificationCenter.defaultCenter postNotificationName:@"route" object:TestDevice.sharedInstance];
+        } else if (mode==LVMicrophone) {
+            [NSNotificationCenter.defaultCenter postNotificationName:@"pause" object:TestDevice.sharedInstance];
+        } else {
+            [rec stop:nil]; [rec stop:nil];
+        }
+    }
+    NSDate *timeout=[NSDate dateWithTimeIntervalSinceNow:8];
+    while (!done && timeout.timeIntervalSinceNow>0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    assert(done);
+}
+
+static void checkStorage(void) {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSURL *clips=TestRecorder.clipDirectories.firstObject;
+    NSURL *docs=clips.URLByDeletingLastPathComponent;
+    NSURL *backup=TestRecorder.clipDirectories.lastObject;
+    NSString *status;
+    assert([fm createDirectoryAtURL:docs withIntermediateDirectories:YES attributes:nil error:nil]);
+    // Reproduce the phone's NSCocoaErrorDomain 513 on a read-only Documents directory.
+    assert(!chmod(docs.path.fileSystemRepresentation,0555));
+    NSError *error;
+    assert(![fm createDirectoryAtURL:clips withIntermediateDirectories:YES attributes:nil error:&error]);
+    assert(error.code==NSFileWriteNoPermissionError);
+    expectedDirectory=backup;
+    assert([[TestRecorder writableClipsDirectory:&status].path isEqual:backup.path]);
+    assert([status containsString:@"Application Support · Ready"]);
+    runCase(LVUSB,@"disconnected",YES);
+    assert(![fm contentsOfDirectoryAtPath:backup.path error:nil].count);
+    assert(!chmod(docs.path.fileSystemRepresentation,0700));
+    assert([[TestRecorder writableClipsDirectory:&status].path isEqual:clips.path]);
+    assert([status containsString:@"Documents · Ready"]);
+    NSURL *old=[clips URLByAppendingPathComponent:@"LiveView 2026-01-01.mov"];
+    NSURL *newer=[backup URLByAppendingPathComponent:@"LiveView 2026-12-01.mov"];
+    NSData *sentinel=[@"keep me" dataUsingEncoding:NSUTF8StringEncoding];
+    assert([sentinel writeToURL:old atomically:YES] && [sentinel writeToURL:newer atomically:YES]);
+    assert([fm createSymbolicLinkAtURL:[clips URLByAppendingPathComponent:@"LiveView link.mov"]
+        withDestinationURL:newer error:nil]);
+    assert(!chmod(clips.path.fileSystemRepresentation,0555));
+    runCase(LVVideoOnly,nil,YES);
+    assert(!chmod(backup.path.fileSystemRepresentation,0555));
+    assert(![TestRecorder writableClipsDirectory:&status] && [status containsString:@"Documents"]
+        && [status containsString:@"Application Support"]);
+    runCase(LVVideoOnly,@"Clips storage unavailable",NO);
+    assert(!chmod(backup.path.fileSystemRepresentation,0700));
+    assert(!chmod(clips.path.fileSystemRepresentation,0700));
+    assert(([[TestRecorder.clips valueForKey:@"path"] isEqual:@[newer.path,old.path]]));
+    assert([sentinel isEqual:[NSData dataWithContentsOfURL:old]]);
+    assert([sentinel isEqual:[NSData dataWithContentsOfURL:newer]]);
+    expectedDirectory=clips;
+    puts("OK   Error 513, fallback USB movie, existing read-only Clips, both denied, merged list, old files preserved");
+}
+
+int main(void) {
+    @autoreleasepool {
+        home=[[NSURL fileURLWithPath:@".build" isDirectory:YES]
+            URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        runCase(LVUSB,@"microphone access",NO);
+        allowed=YES; noUSB=YES;
+        runCase(LVUSB,@"No USB audio",NO);
+        noUSB=NO; busy=YES;
+        runCase(LVUSB,@"Cannot attach",NO);
+        busy=NO; diskLow=YES;
+        runCase(LVVideoOnly,@"128 MB",NO);
+        diskLow=NO;
+        assert([NSFileManager.defaultManager removeItemAtURL:home error:nil]);
+        checkFloatPCM();
+        checkPreview();
+        checkStorage();
+        runCase(LVUSB,@"disconnected",YES);
+        runCase(LVMicrophone,@"interrupted",YES);
+        runCase(LVVideoOnly,nil,YES);
+        assert([NSFileManager.defaultManager removeItemAtURL:home error:nil]);
+        puts("OK   Permission, unavailable USB, busy input, low disk, route change, interruption, repeated stop");
+    }
+}

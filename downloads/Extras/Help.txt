@@ -1,0 +1,106 @@
+LiveView USB 2.1  |    iPhone 7    |    iOS 15.0.2    |    Dopamine rootless
+
+Open LiveViewUSB-Guide.pdf first. Only the .deb needs to go on the phone.
+This build has been checked on a Mac with simulated inputs. Please do a
+short test with the actual grabber before relying on it for a long take.
+
+INSTALL OR UPDATE
+
+Close LiveView USB. Activate Dopamine.
+Open LiveViewUSB_2.1-1_iphoneos-arm64.deb in Sileo,
+or use Install in Filza. This package updates LiveView USB in place.
+It is independent of the old org.kostyshyn.LiveView package.
+
+If you prefer the phone's administrator terminal, copy the new .deb to
+/var/mobile/Documents first. Check the package architecture on the phone.
+
+dpkg --print-architecture
+
+Only if it prints iphoneos-arm64, use this command.
+
+dpkg -i "/var/mobile/Documents/LiveViewUSB_2.1-1_iphoneos-arm64.deb"
+
+Use Sileo if dependencies are missing. Avoid --force-architecture. A warning
+about another package's Maintainer field is separate. Leave dpkg status alone.
+After a reboot, reactivate Dopamine. If installation succeeded and the icon
+is still missing, run the registration command on the phone.
+
+/var/jb/usr/bin/uicache -p /var/jb/Applications/LiveViewUSB.app
+
+STORAGE CHECK
+
+Install 2.1 over the existing app. Keep your clips and leave system
+folder permissions alone. Open Info, even without the camera connected.
+
+Clips · Documents · Ready             The usual folder is writable.
+Clips · Application Support · Ready   The alternate folder is writable.
+
+Both locations are permanent app storage. Clips shows readable movies
+from both. Export via Clips → select a take → Share or Save to Files.
+If both locations fail, make sure the app shows LiveView 2.1, unlock the
+phone and check free space. Keep an Info screenshot with the exact codes.
+Cocoa error 513 indicates a write permission problem. An unsuccessful
+attempt that stopped at folder creation did not start writing a movie.
+
+PICTURE
+
+Unlock the phone. Power the Lightning adapter. Open LiveView USB and tap
+Connect, then Info. Repeat with the Nedis unplugged. A new USB vendor:product
+line identifies the grabber. This check also works without a camera.
+
+Info          Next check
+No USB        Confirm the adapter carries USB data. Check external power.
+No UVC        Check for a new USB line. Video needs an accessible UVC device.
+-3            Access denied. Check Dopamine and use the included package.
+-4            Device absent. Unplug the grabber, reconnect and tap Connect.
+-6            Device busy. Close other capture apps and reconnect.
+-7            Timeout. Check power. Try a smaller mode in Video.
+-9            A request stalled. Reconnect and try another listed mode.
+-50           Invalid device or descriptors. Keep a screenshot of Info.
+-51           Unsupported mode. Try Video → Automatic.
+
+If available, try MJPEG 640×480 at 30 fps, then YUY2 or UYVY at 480×320.
+A blue or black picture can come from the grabber even without a camera.
+Check the yellow composite cable, AV output setting and the camera's TV
+standard. USB frame rate alone cannot tell you if PAL or NTSC is decoding.
+Test the same signal on a computer in OBS → Video Capture Device → AV-USB 2.0.
+
+RECORDING
+
+Select Audio → USB Audio for white (left) and red (right). Allow microphone
+access. With a live picture, play a tape and check L/R while READY. Sound
+is saved only after Record. Video Only switches the input off. The phone
+does not play the live sound through its speaker.
+
+USB IN      Incoming audio. Watch the bars while playing and pausing.
+USB QUIET   Samples with little or no signal. Check the camera AUDIO OUT
+            leads and the adapter cable. Its own speaker can still work.
+NO INPUT    Open Info for the exact failure. Check mic permission and
+            power. Tap Audio → USB Audio to retry. Verify the input in OBS
+            on a computer. USB video and sound are separate interfaces.
+MIC         Room sound from the phone mic. Mono lights both meters.
+MUTE        Video Only. No audio track.
+
+Press Record, wait for REC and watch the meters during the take.
+Info shows the audio input name, channel count, sample rate and codec.
+If iOS exposes no USB sound input, choose iPhone Mic for room sound or
+Video Only for silent movies. The app will not switch inputs on its own.
+
+Film a clap, tap Stop, then open Clips → select the movie → Play.
+Listen on the phone speaker without Bluetooth. In Audio, add +20 ms if
+you hear the clap first. Subtract 20 ms if you hear it late. Tap the
+number to reset. Changes affect the next take. Compare the start and end
+of a longer take. A fixed delay cannot correct a changing offset.
+
+Extras/Sync-Check.mp4 has 12 flashes and 12 soft beeps. Play it on a second
+screen at low volume and film it. Each beep should start as white appears.
+A screen or speaker can add its own delay. Confirm with a physical clap.
+
+Leave LiveView open while recording. Wait for Saved to Clips before
+disconnecting. The app tries to finish the clip on interruption. A power
+loss, full disk or forced quit can still damage a file. If playback or
+Photos export fails, use Share or Save to Files to keep the original .mov.
+Export important clips before removing the package in Sileo.
+
+For support, keep the exact message and an Info screenshot. Note the
+camera, video mode, input and any delay at the start and end of the clip.

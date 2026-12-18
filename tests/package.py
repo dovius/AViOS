@@ -2,12 +2,13 @@
 import io
 import plistlib
 import re
+import struct
 import tarfile
 import tempfile
 from pathlib import Path
 from subprocess import check_output as run
 
-deb = Path("dist/LiveViewUSB_2.1-1_iphoneos-arm64.deb")
+deb = Path("dist/AViOS_3.1-1_iphoneos-arm64.deb")
 assert run(["ar", "-t", deb]).splitlines() == [b"debian-binary", b"control.tar.gz", b"data.tar.gz"]
 assert run(["ar", "-p", deb, "debian-binary"]) == b"2.0\n"
 base = Path("var/jb/Applications/LiveViewUSB.app")
@@ -37,9 +38,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert names == set(map(Path, ("control", "postinst", "prerm")))
     fields = (Path("package") / "control").read_text().splitlines()
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    assert "Architecture: iphoneos-arm64" in fields and "Version: 2.1-1" in fields
+    assert "Architecture: iphoneos-arm64" in fields and "Version: 3.1-1" in fields and "Name: AViOS" in fields
     assert "Package: " + info["CFBundleIdentifier"] in fields and info["MinimumOSVersion"] == "15.0"
-    assert info["CFBundleShortVersionString"] == "2.1" and info["CFBundleVersion"] == "4"
+    assert info["CFBundleShortVersionString"] == "3.1" and info["CFBundleVersion"] == "6"
+    assert info["CFBundleIdentifier"] == "lt.gytukas.liveviewusb" and info["CFBundleDisplayName"] == "AViOS"
+    icons = info["CFBundleIcons"]
+    assert set(icons["CFBundleAlternateIcons"]) == {"Tiger", "Leopard"}
+    for icon in [icons["CFBundlePrimaryIcon"], *icons["CFBundleAlternateIcons"].values()]:
+        for scale in (2, 3):
+            name = f'{icon["CFBundleIconFiles"][0]}@{scale}x.png'
+            png = (app / name).read_bytes()
+            assert png == (Path("app") / name).read_bytes()
+            assert struct.unpack_from(">IIBB", png, 16) == (60 * scale, 60 * scale, 8, 2), name
     assert info["CFBundleDevelopmentRegion"] == "en"
     assert info["NSMicrophoneUsageDescription"] and info["NSPhotoLibraryAddUsageDescription"]
     assert info["UIFileSharingEnabled"] and info["LSSupportsOpeningDocumentsInPlace"]
@@ -50,7 +60,9 @@ with tempfile.TemporaryDirectory() as tmp:
         run(["/bin/sh", "-n", Path("package") / script])
     exe = app / info["CFBundleExecutable"]
     binary = exe.read_bytes()
-    for label in ("LiveView 2.1", "Clips storage unavailable.", "USB QUIET", "NO INPUT", "recordWide:delayMS:"):
+    for label in ("AViOS 3.1", "Geek Mode", "geekPosition", "panOverlay:", "capture_loss", "LVOverlay",
+                  "Clips storage unavailable.", "USB QUIET", "NO INPUT", "recordWide:delayMS:",
+                  "finishTake:", "toggleMeters", "record_start", "record_stop", "headphoneUID", "setAlternateIconName:completionHandler:"):
         assert label.encode() in binary or label.encode("utf-16le") in binary, label
     assert run(["lipo", "-archs", exe]).strip() == b"arm64"
     assert re.search(rb"\biOS\s+15\.0\s+15\.6\b", run(["dyld_info", "-platform", exe]))

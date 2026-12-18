@@ -17,7 +17,12 @@
     [self setNeedsDisplay];
 }
 - (void)setHighlighted:(BOOL)value { [super setHighlighted:value]; [self setNeedsDisplay]; }
-- (void)setSelected:(BOOL)value { [super setSelected:value]; [self setNeedsDisplay]; }
+- (void)setSelected:(BOOL)value {
+    [super setSelected:value];
+    if (value) self.accessibilityTraits |= UIAccessibilityTraitSelected;
+    else self.accessibilityTraits &= ~UIAccessibilityTraitSelected;
+    [self setNeedsDisplay];
+}
 - (void)setEnabled:(BOOL)value {
     [super setEnabled:value];
     self.accessibilityTraits = UIAccessibilityTraitButton | (value ? 0 : UIAccessibilityTraitNotEnabled);
@@ -27,6 +32,67 @@
     LVDrawKey(UIGraphicsGetCurrentContext(),self.bounds,self.caption ?: @"",self.key,
         self.highlighted || self.selected,!self.enabled);
 }
+@end
+
+@implementation LVOverlay {
+    CGPoint _position;
+    CGRect _start;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self=[super initWithFrame:frame])) {
+        self.backgroundColor=UIColor.clearColor;
+        self.opaque=NO;
+        self.isAccessibilityElement=YES;
+        self.accessibilityLabel=@"Geek Mode";
+        self.accessibilityTraits=UIAccessibilityTraitAdjustable;
+        self.accessibilityHint=@"Swipe up or down to move to another corner.";
+        NSString *saved=[NSUserDefaults.standardUserDefaults stringForKey:@"geekPosition"];
+        if (saved) _position=CGPointFromString(saved);
+        [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panOverlay:)]];
+    }
+    return self;
+}
+
+- (void)setLayout:(LVLayout)layout {
+    _layout=layout;
+    self.frame=LVOverlayFrame(layout,_position);
+}
+
+- (void)setLines:(NSArray<NSString *> *)lines {
+    _lines=lines.copy;
+    self.accessibilityValue=[lines componentsJoinedByString:@". "];
+    [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)rect {
+    if (_lines.count) LVDrawOverlay(UIGraphicsGetCurrentContext(),self.bounds,_lines);
+}
+
+- (void)savePosition {
+    [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(_position) forKey:@"geekPosition"];
+}
+
+- (void)panOverlay:(UIPanGestureRecognizer *)pan {
+    if (pan.state==UIGestureRecognizerStateBegan) _start=self.frame;
+    CGPoint delta=[pan translationInView:self.superview];
+    _position=LVOverlayPosition(_layout.picture,CGRectOffset(_start,delta.x,delta.y));
+    self.frame=LVOverlayFrame(_layout,_position);
+    if (pan.state==UIGestureRecognizerStateEnded) [self savePosition];
+}
+
+- (void)corner:(NSInteger)step {
+    CGPoint corners[]={{0,0},{1,0},{1,1},{0,1}};
+    NSInteger index=_position.y<.5 ? (_position.x<.5?0:1) : (_position.x<.5?3:2);
+    index=(index+step+4)%4;
+    _position=corners[index];
+    self.frame=LVOverlayFrame(_layout,_position);
+    [self savePosition];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,
+        @[@"Top left",@"Top right",@"Bottom right",@"Bottom left"][index]);
+}
+- (void)accessibilityIncrement { [self corner:1]; }
+- (void)accessibilityDecrement { [self corner:-1]; }
 @end
 
 @implementation LVSheet {
@@ -47,7 +113,7 @@
     panel.accessibilityViewIsModal = YES;
     panel->_list = [UIScrollView new];
     panel->_list.alwaysBounceVertical = NO;
-    panel->_list.indicatorStyle = UIScrollViewIndicatorStyleBlack;
+    panel->_list.indicatorStyle = LVStyle==LVLeopard ? UIScrollViewIndicatorStyleWhite : UIScrollViewIndicatorStyleBlack;
     panel->_list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [panel addSubview:panel->_list];
     panel->_rows = [NSMutableArray array];
@@ -72,7 +138,7 @@
     UILabel *label = [UILabel new];
     label.text = text;
     label.numberOfLines = 0;
-    label.textColor = UIColor.blackColor;
+    label.textColor = LVStyle==LVLeopard ? UIColor.whiteColor : UIColor.blackColor;
     label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     [self addRow:label];
 }
@@ -89,7 +155,11 @@
     return button;
 }
 
-- (void)audioDelay:(NSInteger)ms changed:(void (^)(NSInteger))changed {
+- (void)audioDelay:(NSInteger)ms changed:(void (^)(NSInteger))changed edit:(dispatch_block_t)edit {
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@"delaySteps"]) {
+        [self choice:[NSString stringWithFormat:@"Audio delay   %+.0f ms…",(double)ms] action:edit];
+        return;
+    }
     UIStackView *row = [UIStackView new];
     row.distribution = UIStackViewDistributionFillEqually;
     row.spacing = 6;
@@ -103,12 +173,14 @@
         minus.enabled = offset > -500;
         plus.enabled = offset < 500;
         value.caption = [NSString stringWithFormat:@"%+ld ms",(long)offset];
-        value.accessibilityHint = @"Reset audio delay to zero";
+        value.accessibilityHint = @"Enter audio delay in milliseconds";
     };
     update();
+    __weak LVSheet *sheet = self;
     for (int i=-1; i<=1; i++) {
         [row.arrangedSubviews[i+1] addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
-            offset = i ? offset+i*20 : 0;
+            if (!i) { [sheet removeFromSuperview]; edit(); return; }
+            offset = MAX(-500,MIN(500,offset+i*20));
             update();
             changed(offset);
         }] forControlEvents:UIControlEventTouchUpInside];

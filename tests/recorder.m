@@ -3,30 +3,46 @@
 #import "Recorder.h"
 #import <AVFoundation/AVFoundation.h>
 #include <sys/stat.h>
+#include <stdatomic.h>
 
-static BOOL allowed, busy, active, noUSB, diskLow;
-static NSString *route;
-static int permissions;
+static BOOL allowed, busy, active, noUSB, diskLow, recordOnly;
+static NSString *route, *listeningRoute;
+static int permissions, activations, starts;
+static atomic_ulong played;
 static __weak id<AVCaptureAudioDataOutputSampleBufferDelegate> sink;
 static dispatch_queue_t soundQueue;
+static dispatch_semaphore_t inputStarted;
 
 @interface TestDevice : NSObject
 @property NSString *portType;
 @property BOOL usesApplicationAudioSession, automaticallyConfiguresApplicationAudioSession;
+@property BOOL muted, delaysRateChangeUntilHasSufficientMediaData, duplex;
+@property float rate, volume;
+@property CMTime currentTime;
 @end
 @implementation TestDevice
 + (instancetype)sharedInstance { static TestDevice *a; return a ?: (a=[self new]); }
 + (instancetype)port:(NSString *)name { TestDevice *d = [self new]; d.portType=name; return d; }
-- (NSArray *)availableInputs { return noUSB ? @[[TestDevice port:@"mic"]] :
+- (NSArray *)availableInputs { return noUSB || (recordOnly && _duplex) ? @[[TestDevice port:@"mic"]] :
     @[[TestDevice port:@"mic"],[TestDevice port:@"usb"]]; }
 - (instancetype)currentRoute { return self; }
 - (NSArray<TestDevice *> *)inputs { return @[[TestDevice port:route]]; }
+- (NSArray<TestDevice *> *)outputs { return @[[TestDevice port:listeningRoute ?: @"speaker"]]; }
+- (NSTimeInterval)outputLatency { return .005; }
+- (NSTimeInterval)IOBufferDuration { return .02; }
+- (void)addRenderer:(id)renderer {}
+- (BOOL)readyForMoreMediaData { return YES; }
+- (int)status { return 0; }
+- (NSError *)error { return nil; }
+- (void)enqueueSampleBuffer:(CMSampleBufferRef)sample { assert(!_muted && _volume>0); ++played; }
+- (void)setRate:(float)rate time:(CMTime)time atHostTime:(CMTime)host { _rate=rate; _currentTime=time; }
+- (void)flush {}
 - (NSString *)UID { return _portType; }
 - (NSString *)portName { return _portType; }
 - (NSInteger)maximumInputNumberOfChannels { return 2; }
 - (void)requestRecordPermission:(void (^)(BOOL))block { permissions++; block(allowed); }
-- (BOOL)setCategory:(id)c mode:(id)m options:(int)o error:(NSError **)e { return YES; }
-- (BOOL)setActive:(BOOL)b error:(NSError **)e { active=b; return YES; }
+- (BOOL)setCategory:(id)c mode:(id)m options:(int)o error:(NSError **)e { _duplex=[c isEqual:@"duplex"]; return YES; }
+- (BOOL)setActive:(BOOL)b error:(NSError **)e { activations++; active=b; return YES; }
 - (BOOL)setActive:(BOOL)b withOptions:(int)o error:(NSError **)e { active=b; return YES; }
 - (BOOL)setPreferredInput:(TestDevice *)device error:(NSError **)e { route=device.portType; return YES; }
 - (BOOL)setPreferredInputNumberOfChannels:(int)n error:(NSError **)e { return YES; }
@@ -37,7 +53,7 @@ static dispatch_queue_t soundQueue;
 - (void)addInput:(id)i {}
 - (void)addOutput:(id)o {}
 - (void)setSampleBufferDelegate:(id)d queue:(dispatch_queue_t)queue { if (queue) soundQueue=queue; sink=d; }
-- (void)startRunning {}
+- (void)startRunning { starts++; dispatch_semaphore_signal(inputStarted); }
 - (void)stopRunning {}
 - (NSArray *)audioChannels { return @[]; }
 - (BOOL)running { return YES; }
@@ -48,6 +64,14 @@ static dispatch_queue_t soundQueue;
 #define AVAudioSession TestDevice
 #define AVAudioSessionPortDescription TestDevice
 #define AVAudioSessionCategoryRecord @"record"
+#define AVAudioSessionCategoryPlayAndRecord @"duplex"
+#define AVAudioSessionCategoryOptionAllowBluetoothA2DP 32
+#define AVAudioSessionPortHeadphones @"headphones"
+#define AVAudioSessionPortBluetoothA2DP @"a2dp"
+#define AVAudioSessionPortBluetoothHFP @"hfp"
+#define AVAudioSessionPortBluetoothLE @"ble"
+#define AVSampleBufferRenderSynchronizer TestDevice
+#define AVSampleBufferAudioRenderer TestDevice
 #define AVAudioSessionModeMeasurement @"measurement"
 #define AVAudioSessionPortUSBAudio @"usb"
 #define AVAudioSessionPortBuiltInMic @"mic"
@@ -90,7 +114,7 @@ static void feed(LVSound mode, int index, int mutedChannel, CMTime clock) {
 }
 
 static void waitForInput(void) {
-    for (int i=0;i<1000 && !sink;i++) usleep(1000);
+    assert(!dispatch_semaphore_wait(inputStarted,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC)));
     assert(sink);
 }
 
@@ -137,6 +161,132 @@ static void checkPreview(void) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     assert(done);
     puts("OK   Standby meters, real PCM silence, left only, right only, decay, no file or directory");
+}
+
+static void checkMonitoringSafety(void) {
+    for (int i=0;i<3;i++) {
+        TestRecorder *rec=[TestRecorder new];
+        __block BOOL done=NO;
+        LVSound source=i==1 ? LVMicrophone : LVUSB;
+        recordOnly=i==0;
+        listeningRoute=i==2 ? @"a2dp" : @"speaker";
+        assert(LVRecorder.canConfirmHeadphones==(i==2));
+        [rec monitor:source completion:^(NSURL *file,NSString *notice) {
+            assert(!notice && !file && !active && !sink);
+            done=YES;
+        }];
+        waitForInput();
+        [rec listen:i==2 ? LVHeadphones : LVAlways];
+        feed(source,15,-1,CMClockGetTime(CMClockGetHostTimeClock()));
+        assert(rec.levels.left>.9 && !played && isnan(rec.monitorLead));
+        assert([rec.listenStatus containsString:recordOnly ? @"unavailable" : @"Waiting"]);
+        assert(TestDevice.sharedInstance.duplex==!recordOnly);
+        [rec stop:nil];
+        NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:3];
+        while (!done && limit.timeIntervalSinceNow>0)
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        assert(done);
+    }
+    listeningRoute=nil;
+    puts("OK   USB record-only fallback, no mic through speaker or unconfirmed Bluetooth monitor, VU stays live");
+}
+
+static void checkContinuousInput(void) {
+    TestRecorder *rec=[TestRecorder new];
+    __weak TestRecorder *session=rec;
+    __block int completed=0;
+    [rec monitor:LVUSB completion:^(NSURL *file,NSString *notice) {
+        TestRecorder *rec=session;
+        assert(!notice && NSThread.isMainThread);
+        if (completed<2) {
+            assert(file && active && sink==rec && !rec.closed && !rec.finishing && !rec.started);
+            assert(rec.take.frames==8 && rec.take.channels==2 && !rec.take.audioDrops);
+            assert(!rec.take.queueDrops && !rec.take.timestampDrops && isnan(rec.take.avTrend));
+            assert(rec.take.startedAt>0 && rec.take.stoppedAt>rec.take.startedAt);
+            assert(rec.take.stoppedAt<=NSDate.timeIntervalSinceReferenceDate);
+            assert([file.lastPathComponent hasPrefix:@"AViOS "]);
+            assert([[TestRecorder.clips valueForKey:@"path"] containsObject:file.path]);
+            assert([NSFileManager.defaultManager removeItemAtURL:file error:nil]);
+        } else assert(!file && rec.closed && !active && !sink);
+        completed++;
+    }];
+    waitForInput();
+    int startCount=starts, activationCount=activations;
+    [rec listen:LVHeadphones];
+    feed(LVUSB,15,1,CMClockGetTime(CMClockGetHostTimeClock()));
+    assert(!played && rec.levels.left>.9 && !rec.levels.right);
+    assert([rec.listenStatus containsString:@"Waiting"]);
+    listeningRoute=@"headphones";
+    [NSNotificationCenter.defaultCenter postNotificationName:@"route" object:TestDevice.sharedInstance];
+    CGImageRef pic=picture(YES);
+    for (int take=0;take<2;take++) {
+        NSUInteger before=played;
+        [rec listen:LVHeadphones];
+        feed(LVUSB,15,-1,CMClockGetTime(CMClockGetHostTimeClock()));
+        for (int i=0;i<100 && played==before;i++) usleep(1000);
+        assert(played==before+1 && rec.levels.right>.9);
+        [rec recordWide:NO delayMS:take ? 7 : -13];
+        for (int i=0;i<8;i++) {
+            if (i==2) [rec listen:LVListenOff];
+            if (i==4) [rec listen:LVAlways];
+            CMTime clock=CMClockGetTime(CMClockGetHostTimeClock());
+            feed(LVUSB,15,-1,clock);
+            [rec receive:pic at:clock];
+            usleep(33333);
+        }
+        assert(played==before+7 && rec.started);
+        [rec finishTake:nil]; [rec finishTake:nil];
+        NSTimeInterval last=rec.levels.updated;
+        feed(LVUSB,15,0,CMClockGetTime(CMClockGetHostTimeClock()));
+        assert(rec.levels.updated>last && rec.levels.right>.9 && active);
+        NSDate *timeout=[NSDate dateWithTimeIntervalSinceNow:5];
+        while (completed<=take && timeout.timeIntervalSinceNow>0)
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        assert(completed==take+1 && starts==startCount && activations==activationCount);
+    }
+    CGImageRelease(pic);
+    listeningRoute=nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:@"route" object:TestDevice.sharedInstance];
+    [rec listen:LVHeadphones];
+    feed(LVUSB,15,-1,CMClockGetTime(CMClockGetHostTimeClock()));
+    assert([rec.listenStatus containsString:@"Waiting"]);
+    [rec stop:nil];
+    NSDate *timeout=[NSDate dateWithTimeIntervalSinceNow:5];
+    while (completed<3 && timeout.timeIntervalSinceNow>0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    assert(completed==3);
+    puts("OK   One USB session through two takes, continuous VU through save, output routing, live monitor toggles");
+}
+
+static void checkBurst(void) {
+    TestRecorder *rec=[TestRecorder new];
+    __block BOOL done=NO;
+    [rec monitor:LVUSB completion:^(NSURL *file,NSString *notice) {
+        assert(file && !notice);
+        assert([NSFileManager.defaultManager removeItemAtURL:file error:nil]);
+        done=YES;
+    }];
+    waitForInput();
+    [rec recordWide:NO delayMS:0];
+    CMTime start=CMClockGetTime(CMClockGetHostTimeClock());
+    feed(LVUSB,15,-1,start);
+    CGImageRef pic=picture(YES);
+    // Two pairs of fields arrive while the writer is occupied, then one excess picture.
+    dispatch_sync(soundQueue, ^{
+        for (int i=0;i<5;i++) [rec receive:pic at:CMTimeAdd(start,CMTimeMake(i,50))];
+    });
+    dispatch_sync(soundQueue, ^{});
+    printf("Burst: %lu saved, %lu skipped\n",(unsigned long)rec.take.frames,(unsigned long)rec.take.drops);
+    assert(rec.take.frames==4 && rec.take.drops==1 && rec.take.queueDrops==1);
+    [rec receive:pic at:CMTimeAdd(start,CMTimeMake(5,50))];
+    CGImageRelease(pic);
+    [rec stop:nil];
+    NSDate *timeout=[NSDate dateWithTimeIntervalSinceNow:5];
+    while (!done && timeout.timeIntervalSinceNow>0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    assert(done && rec.take.frames==5 && fabs(rec.elapsed-.1)<.0001);
+    assert(fabs(rec.take.longestInterval-.04)<.0001 && rec.take.longestAt==rec.elapsed);
+    puts("OK   Bounded writer burst, overflow and preserved frame timestamps");
 }
 
 static void runCase(LVSound mode, NSString *expected, BOOL shouldRecord) {
@@ -214,8 +364,10 @@ static void checkStorage(void) {
     assert([[TestRecorder writableClipsDirectory:&status].path isEqual:clips.path]);
     assert([status containsString:@"Documents · Ready"]);
     NSURL *old=[clips URLByAppendingPathComponent:@"LiveView 2026-01-01.mov"];
+    NSURL *mid=[clips URLByAppendingPathComponent:@"AViOS 2026-06-01.mov"];
     NSURL *newer=[backup URLByAppendingPathComponent:@"LiveView 2026-12-01.mov"];
     NSData *sentinel=[@"keep me" dataUsingEncoding:NSUTF8StringEncoding];
+    assert([sentinel writeToURL:mid atomically:YES]);
     assert([sentinel writeToURL:old atomically:YES] && [sentinel writeToURL:newer atomically:YES]);
     assert([fm createSymbolicLinkAtURL:[clips URLByAppendingPathComponent:@"LiveView link.mov"]
         withDestinationURL:newer error:nil]);
@@ -227,7 +379,7 @@ static void checkStorage(void) {
     runCase(LVVideoOnly,@"Clips storage unavailable",NO);
     assert(!chmod(backup.path.fileSystemRepresentation,0700));
     assert(!chmod(clips.path.fileSystemRepresentation,0700));
-    assert(([[TestRecorder.clips valueForKey:@"path"] isEqual:@[newer.path,old.path]]));
+    assert(([[TestRecorder.clips valueForKey:@"path"] isEqual:@[newer.path,mid.path,old.path]]));
     assert([sentinel isEqual:[NSData dataWithContentsOfURL:old]]);
     assert([sentinel isEqual:[NSData dataWithContentsOfURL:newer]]);
     expectedDirectory=clips;
@@ -236,6 +388,7 @@ static void checkStorage(void) {
 
 int main(void) {
     @autoreleasepool {
+        inputStarted=dispatch_semaphore_create(0);
         home=[[NSURL fileURLWithPath:@".build" isDirectory:YES]
             URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         runCase(LVUSB,@"microphone access",NO);
@@ -249,7 +402,10 @@ int main(void) {
         assert([NSFileManager.defaultManager removeItemAtURL:home error:nil]);
         checkFloatPCM();
         checkPreview();
+        checkMonitoringSafety();
         checkStorage();
+        checkContinuousInput();
+        checkBurst();
         runCase(LVUSB,@"disconnected",YES);
         runCase(LVMicrophone,@"interrupted",YES);
         runCase(LVVideoOnly,nil,YES);

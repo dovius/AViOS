@@ -264,7 +264,7 @@ struct uvc_stream_handle {
   struct uvc_streaming_interface *stream_if;
 
   /** if true, stream is running (streaming video to host) */
-  uint8_t running;
+  uint8_t running, disconnected;
   /** Current control block */
   struct uvc_stream_ctrl cur_ctrl;
 
@@ -327,7 +327,7 @@ struct uvc_context {
   /** List of open devices in this context */
   uvc_device_handle_t *open_devices;
   pthread_t handler_thread;
-  int kill_handler_thread;
+  _Atomic int kill_handler_thread;
 };
 
 uvc_error_t uvc_query_stream_ctrl(
@@ -336,7 +336,7 @@ uvc_error_t uvc_query_stream_ctrl(
     uint8_t probe,
     enum uvc_req_code req);
 
-void uvc_start_handler_thread(uvc_context_t *ctx);
+int uvc_start_handler_thread(uvc_context_t *ctx);
 uvc_error_t uvc_claim_if(uvc_device_handle_t *devh, int idx);
 uvc_error_t uvc_release_if(uvc_device_handle_t *devh, int idx);
 

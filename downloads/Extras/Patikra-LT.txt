@@ -1,0 +1,116 @@
+AViOS 3.1  •  Bandymas su „Canon MV650i PAL“ ir „Nedis“
+iPhone 7 (iOS 15.0.2) arba 6s Plus (iOS 15.8.8) su „Dopamine rootless“
+
+PRIEŠ ĮDIEGIANT
+
+Svarbius įrašus išsaugok per „Clips → Share or Save to Files“. Uždaryk
+„AViOS“ arba „LiveView USB“. Ankstesnės versijos nešalink. Įjunk „Dopamine“
+ir per „Sileo“ arba „Filza“ įdiek AViOS_3.1-1_iphoneos-arm64.deb.
+Patikrink, ar „Info“ rodo „AViOS 3.1“ ir „Ready“, ar „Clips“ liko seni
+klipai. „Info → Settings → Theme & icon“ rasi tris išvaizdos variantus.
+
+15–30 MINUČIŲ PATIKRA
+
+• Įjunk „Info → Geek Mode“. Langelį gali tempti pirštu ir filmuodamas.
+  Bakstelėk vaizdą šalia langelio, kad įjungtum visą ekraną. Pasuk
+  telefoną, patikrink „Stop“ ir grįžk atgal. Vieta išlieka ir vėl atidarius
+  programėlę. „Info → Geek Mode“ langelį paslepia.
+• Jei reikia žurnalo, atskirai įjunk „Info → Settings → Performance
+  Logging“. Pradėk be „Live monitoring“ ir „Deinterlacing“. Patikrink
+  laisvą vietą ir maitinimą. Suplok prieš kamerą įrašo pradžioje ir gale.
+• „FPS“ rodo USB įvesties, peržiūros (UI) ir įrašymo (REC) kadrus per
+  sekundę. Apdorojant abu laukus UI ir REC gali būti dvigubai didesni
+  už USB. Pavyzdžiui, iš 25 k./s gausi 50 k./s.
+• „CPU“ eilutėje „App“ rodo programėlės apkrovą, „peak“ – didžiausią
+  nuo ankstesnio atnaujinimo kas 0,25 s išmatuotą apkrovą,
+  „sys“ – viso telefono apkrovą. Programėlei 100 % atitinka vieną
+  visiškai užimtą branduolį. Viršuje matai ir telefono šiluminę būseną.
+• „DROP“ eilutėje „USB“ reiškia praleistus įvesties sekos numerius,
+  „bad“ – neperskaitytus kadrus, „REC“ – įrašymo metu atmestus vaizdus.
+  „UI“ rodo tik peržiūros praleidimus. Jei matai „USB 0  bad 0  REC 0
+  UI 3“, trijų kadrų nepamatysi ekrane, bet jie gali būti įrašyti faile.
+• „A/V Trend“ po maždaug 12 s pradeda rodyti, kaip keičiasi garso ir
+  vaizdo takelių pabaigų laiko skirtumas. Jį veikia ir buferiai. Ar garsas
+  iš tikrųjų tolsta nuo vaizdo, patikrink pagal abu plojimus.
+• Sustabdęs atverk „Info“. Skiltyje „Last recording“ rasi ilgiausią tarpą
+  tarp kadrų ir jo laiką. Ilgą tarpą gali lemti ir netolygus signalas.
+  „Queue full“ reiškia pilną eilę, „writer busy“ –
+  užimtą įrašymo modulį, „timestamp“ – pasikartojusią arba ankstesnę
+  laiko žymą. CPU šuolis tuo pat metu dar neįrodo priežasties.
+• Patikrink, ar filme ir per „Still“ išsaugotame kadre nėra langelio.
+  Išjunk žurnalą ir rinkis „Share performance CSV…“. „capture_loss“
+  eilutėse matysi, kurie skaitikliai padidėjo. Prieš dalindamasis peržiūrėk
+  faile esančias ankstesnių bandymų datas. Jei gali, pakartok bandymą
+  tuo pačiu režimu išjungęs langelį ir žurnalą.
+
+1  PRIJUNK IR PATIKRINK GARSĄ
+
+• Išjungtą kamerą su „Nedis“ sujunk STV-250N laidu. Geltona jungtis
+  perduoda vaizdą, balta – kairįjį, raudona – dešinįjį garso kanalą.
+  Kameros meniu „VCR SET UP → AV/PHONES“ pasirink AV. Kasetei atkurti
+  naudok TAPE ir PLAY (VCR). Tiesioginiam vaizdui pasirink CAMERA.
+• Prijunk maitinimą prie „Lightning–USB“ adapterio, tada „Nedis“ ir
+  atrakintą telefoną. Įjunk kamerą, spausk „Connect“ ir „Audio → USB Audio“.
+  Leisk naudoti mikrofoną. „Video → Deinterlacing“ palik „Off“.
+• Paleisk juostą. Stebėk L ir R prieš „Record“, įrašydamas ir po „Stop“.
+  Mažame horizontaliame ekrane bakstelėk LCD laikmatį, tada VU juostas.
+  Laikas turi skaičiuotis ir paslėptas. „USB QUIET“ rodo tylų signalą.
+  Jei matai „NO INPUT“, atverk „Info“ ir pakartok USB įvesties pasirinkimą.
+
+2  PADARYK BANDOMĄJĮ ĮRAŠĄ
+
+• „Audio → Audio delay → Reset“ nustato 0 ms. Suplok prieš kamerą įrašo
+  pradžioje ir po 5–10 min. Palauk „Saved to Clips“. Per „Clips → Play“
+  klausyk per telefono garsiakalbį be „Bluetooth“. Patikrink ir eksportą.
+• Jei garsas 37 ms per anksti, įvesk +37. Jei vėluoja 37 ms, įvesk -37.
+  Leistinos sveikos reikšmės nuo -500 iki +500 ms. Naujas nustatymas
+  galioja kitam įrašui. Žingsnių mygtukai yra „Info → Settings → ±20 ms“.
+  Jei skirtumas didėja, užsirašyk jį abiejuose galuose ir išsaugok CSV.
+• Alternatyva yra „Extras/Sync-Check.mp4“. Filmuok antrą ekraną, kuriame
+  groja šis klipas. Kiekvieną iš 12 blyksnių lydi trumpas tonas.
+  Rodantis įrenginys gali pridėti savo delsą. Pasitikrink ir suplodamas.
+• Kompiuteryje su „Python 3“ ir „FFmpeg“ gali pamatuoti poslinkį. Nustatyk
+  0 ms, nufilmuok visus 12 blyksnių vieną kartą. Ekranas turi užpildyti
+  kadro centrą. Įrašą pradėk 1–2 s prieš paleisdamas klipą ir baik jam
+  pasibaigus. Eksportuok originalą per „Clips → Share or Save to Files“.
+  Aplanke „Extras“ paleisk komandą, nurodydamas savo įrašo kelią.
+
+  python3 check-sync.py "/kelias/iki/iraso.mov"
+
+  „Median“ rodo garso poslinkį vaizdo atžvilgiu. Teigiamas rezultatas
+  reiškia, kad garsas vėluoja, todėl pataisos ženklas bus priešingas.
+  Paklaida priklauso nuo kadrų dažnio ir ekrano. Jei trūksta impulsų,
+  pakartok bandymą tylioje patalpoje. Įrankis analizuoja pirmas 24 s.
+• Ilgam įrašui po vieną kartą nufilmuok visus 12 blyksnių per pirmas
+  ir paskutines 24 sekundes. Abiem kartais naudok tą patį leistuvą.
+  Aplink kiekvieną bandymą palik tamsų foną ir tylą. Paleisk komandą
+
+  python3 check-sync.py --drift "/kelias/iki/ilgo-iraso.mov"
+
+  „Change +80 ms“ reikštų, kad pabaigoje garsas vėluoja 80 ms daugiau.
+  Vienas kadras 25 k./s režimu trunka 40 ms. Atsižvelk į šią paklaidą.
+
+3  PALYGINK APKROVĄ IR JUDESĮ
+
+• Įjunk „Info → Settings → Performance Logging“. Su tuo pačiu režimu
+  60 s stebėk vaizdą ir 60 s įrašyk. „Audio → Live monitoring“ palik
+  „Off“. Pakartok su „Headphones only“ ir tyliai grojančiomis ausinėmis.
+  „Bluetooth“ ar USB ausines patvirtink tik įsitikinęs, kad tai ausinės.
+  „Always on“ su USB garsu gali sukelti akustinį grįžtamąjį ryšį.
+• „Video → Deinterlacing → Check fields while panning“ lėtai pasuk
+  kamerą palei durų staktą. Jei judant matyti „šukos“, o 25 arba 29,97
+  k./s režimas perduoda du skirtingus laukus, išbandyk nurodytą laukų
+  tvarką. Jei judesys žengia atgal, sukeisk eilę. Jei vaizdas sklandus
+  arba USB jau perduoda 50 k./s, apdorojimą palik išjungtą.
+• Pakartok trumpą įrašą. Palygink FPS, praleistus kadrus (D), kaitimą
+  ir garso trūkius. Jei telefonas kaista ar daugėja praleistų kadrų,
+  grįžk prie „Off“. Prieš ilgą įrašą patikrink laisvą vietą ir maitinimą.
+• Sustabdęs įrašą išjunk „Performance Logging“ ir spausk „Share
+  performance CSV…“. Pasižymėk telefoną, iOS, vaizdo režimą, „Audio“
+  šaltinį, delsą, laukų patikros rezultatą bei skirtumą pradžioje ir gale.
+
+10 % ir 5 % perspėjimai nestabdo įrašo. „Auto-save at 3%“ įjungiamas
+atskirai. Atjungus maitinimą ir likus 3 % ar mažiau, programa mėgins
+užbaigti įrašą. Netikėtai išsijungus telefonui failas gali būti pažeistas.
+Pirmą kartą bandyk su trumpu, nesvarbiu įrašu. Atnaujintos versijos
+veikimas šiuose konkrečiuose telefonuose dar nepatvirtintas.

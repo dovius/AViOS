@@ -6,7 +6,8 @@
 #include <stdatomic.h>
 #include <unistd.h>
 
-static enum { NONE, SCAN_ERROR, OTHER, DENIED, BAD_VC, NO_FORMAT, ISO, BULK, STALL, FALLBACK, SILENT, MANUAL } scenario;
+static enum { NONE, SCAN_ERROR, OTHER, DENIED, BAD_VC, NO_FORMAT, ISO, BULK, BURST, STALL, UNPLUG, RESUBMIT_LOST, FALLBACK, SILENT, MANUAL } scenario;
+static struct libusb_transfer *burst;
 static uint8_t vc[] = {13,36,1,0,1,21,0,0,0,0,0,1,1, 8,36,2,2,1,4,0,0};
 #define LE32(n) (n)&255, ((n)>>8)&255, ((n)>>16)&255, ((n)>>24)&255
 static const uint8_t vs[] = {
@@ -30,6 +31,8 @@ static uint8_t probe[26];
 static NSData *jpeg;
 static int references, commits, sent;
 static atomic_int outstanding;
+static dispatch_semaphore_t interrupt;
+static BOOL interrupted;
 
 int libusb_init(libusb_context **c) { *c = (void *)&config; return 0; }
 void libusb_exit(libusb_context *c) {}
@@ -72,7 +75,14 @@ int libusb_release_interface(libusb_device_handle *h,int i) { return 0; }
 int libusb_set_interface_alt_setting(libusb_device_handle *h,int i,int s) { return 0; }
 int libusb_detach_kernel_driver(libusb_device_handle *h,int i) { return LIBUSB_ERROR_NOT_SUPPORTED; }
 int libusb_attach_kernel_driver(libusb_device_handle *h,int i) { return LIBUSB_ERROR_NOT_SUPPORTED; }
-int libusb_handle_events_completed(libusb_context *c,int *done) { usleep(1000); return 0; }
+int libusb_handle_events_completed(libusb_context *c,int *done) {
+    assert(!done && !dispatch_semaphore_wait(interrupt,dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC)));
+    return 0;
+}
+void libusb_interrupt_event_handler(libusb_context *c) {
+    interrupted=YES;
+    dispatch_semaphore_signal(interrupt);
+}
 int libusb_control_transfer(libusb_device_handle *h,uint8_t type,uint8_t req,uint16_t value,
                             uint16_t index,unsigned char *data,uint16_t n,unsigned timeout) {
     assert(n == sizeof(probe) && index == 1 && timeout > 0);
@@ -103,6 +113,16 @@ int libusb_cancel_transfer(struct libusb_transfer *t) {
     return 0;
 }
 int libusb_submit_transfer(struct libusb_transfer *t) {
+    if (scenario==UNPLUG && sent==2) {
+        sent++;
+        t->status=LIBUSB_TRANSFER_NO_DEVICE;
+        t->callback(t);
+        return 0;
+    }
+    if (scenario==RESUBMIT_LOST && sent==1) {
+        sent++;
+        return LIBUSB_ERROR_NO_DEVICE;
+    }
     if (sent++ || (scenario == SILENT && probe[2] == 1)) return 0;
     BOOL raw = probe[2] == 2;
     size_t left = raw ? 307200 : jpeg.length;
@@ -122,6 +142,7 @@ int libusb_submit_transfer(struct libusb_transfer *t) {
         else { memcpy(dest+2,p,chunk); p+=chunk; }
         t->actual_length += chunk+2; left -= chunk;
     }
+    if (scenario==BURST) burst=t;
     t->callback(t);
     return 0;
 }
@@ -156,24 +177,49 @@ int main(void) {
         assert(jpeg.length);
         for (scenario=NONE; scenario<=MANUAL; scenario++) {
             commits = 0;
+            interrupt=dispatch_semaphore_create(0);
+            interrupted=NO;
             __block NSString *log, *message;
             __block NSUInteger width = 0;
+            __block CMTime first=kCMTimeInvalid;
+            __block NSUInteger shown=0;
+            __block BOOL rejected=NO;
             LVRun(scenario == MANUAL ? @"YUY2  480×320  30 fps" : nil,
-                ^BOOL{ return width > 0 && scenario != STALL; },
+                scenario==BULK || scenario==MANUAL ? LVBottomFirst : LVFieldsOff,
+                ^BOOL{ return scenario==BURST ? rejected : width > 0 && scenario != STALL && scenario!=UNPLUG && scenario!=RESUBMIT_LOST; },
                 ^(NSString *m, NSString *l, NSArray *modes) {
                     message = m; log = l.copy;
                     if (modes.count) {
                         assert(modes.count == 3);
                         assert([modes[0] isEqual:@"MJPEG  640×480  29.97 fps"]);
                     }
-                }, ^(CGImageRef image, CMTime stamp) {
+                }, ^(CGImageRef image, CMTime stamp, LVStream stats, double delay) {
                     double age = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()),stamp));
                     assert(age >= 0 && age < 1);
+                    if (!image) {
+                        assert(scenario==BURST && shown==1 && stats.received==2 && stats.missing==1 && stats.invalid==1);
+                        rejected=YES;
+                        return;
+                    }
                     width = CGImageGetWidth(image);
+                    assert(stats.received==1 && stats.width==width && !stats.missing && !stats.invalid);
+                    assert(stats.decodeSeconds>=0 && stats.fields==(scenario==BULK ? LVBottomFirst : LVFieldsOff));
+                    if (shown++) {
+                        assert(fabs(CMTimeGetSeconds(CMTimeSubtract(stamp,first))-.01668335)<1e-8);
+                        assert(fabs(delay-.01668335)<1e-8);
+                    } else { first=stamp; assert(!delay); }
+                    if (scenario==BURST) {
+                        // Overwrite a valid frame with a corrupt one before the next USB poll.
+                        burst->callback(burst);
+                        burst->actual_length=3;
+                        burst->callback(burst);
+                    }
                 });
             printf("%d  %s\n",scenario,message.UTF8String);
             assert(references == 0 && outstanding == 0);
+            if (scenario>=ISO) assert(interrupted);
             if (scenario < ISO) assert(width == 0 && !commits);
+            else assert(shown==(scenario==BULK ? 2 : 1));
             if (scenario == NONE) assert([message containsString:@"No USB"]);
             if (scenario == SCAN_ERROR) assert([log containsString:@"libusb_get_device_list"]);
             if (scenario == OTHER) assert([log containsString:@"1234:abcd"]);
@@ -181,7 +227,10 @@ int main(void) {
             if (scenario == BAD_VC) assert([log containsString:@"(-50)"]);
             if (scenario == NO_FORMAT) assert([message containsString:@"No compatible"]);
             if (scenario == ISO || scenario == BULK) assert(width == 640 && [log containsString:@"333667"]);
+            if (scenario == BURST) assert(rejected);
             if (scenario == STALL) assert(width == 640 && [message containsString:@"Signal lost"]);
+            if (scenario==UNPLUG || scenario==RESUBMIT_LOST)
+                assert(width==640 && [message containsString:@"Signal lost"] && [log containsString:@"(-4)"]);
             if (scenario >= FALLBACK) assert(width == 480);
             if (scenario == FALLBACK) assert([log containsString:@"(-9)"]);
             if (scenario == SILENT) assert(commits == 2 && [log containsString:@"(-7)"]);

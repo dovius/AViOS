@@ -381,7 +381,10 @@ static uvc_error_t uvc_open_internal(
 
   if (dev->ctx->own_usb_ctx && dev->ctx->open_devices == NULL) {
     /* Since this is our first device, we need to spawn the event handler thread */
-    uvc_start_handler_thread(dev->ctx);
+    if (uvc_start_handler_thread(dev->ctx)) {
+      ret = UVC_ERROR_OTHER;
+      goto fail;
+    }
   }
 
   DL_APPEND(dev->ctx->open_devices, internal_devh);
@@ -1942,17 +1945,13 @@ void uvc_close(uvc_device_handle_t *devh) {
 
   uvc_release_if(devh, devh->info->ctrl_if.bInterfaceNumber);
 
-  /* If we are managing the libusb context and this is the last open device,
-   * then we need to cancel the handler thread. When we call libusb_close,
-   * it'll cause a return from the thread's libusb_handle_events call, after
-   * which the handler thread will check the flag we set and then exit. */
+  /* Wake the event loop before joining it, even when no further USB events arrive. */
   if (ctx->own_usb_ctx && ctx->open_devices == devh && devh->next == NULL) {
     ctx->kill_handler_thread = 1;
-    libusb_close(devh->usb_devh);
+    libusb_interrupt_event_handler(ctx->usb_ctx);
     pthread_join(ctx->handler_thread, NULL);
-  } else {
-    libusb_close(devh->usb_devh);
   }
+  libusb_close(devh->usb_devh);
 
   DL_DELETE(ctx->open_devices, devh);
 

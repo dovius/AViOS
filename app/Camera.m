@@ -51,14 +51,15 @@ static uvc_error_t openStream(uvc_device_handle_t *dev, uvc_stream_ctrl_t *ctrl,
     uvc_error_t err = uvc_claim_if(dev, ctrl->bInterfaceNumber);
     if (!err) err = uvc_probe_stream_ctrl(dev, ctrl);
     if (err) return err;
-    if (!ctrl->dwMaxVideoFrameSize || ctrl->dwMaxVideoFrameSize > 8 * 1024 * 1024 ||
+    if (!ctrl->dwFrameInterval || ctrl->dwFrameInterval>10000000 ||
+        !ctrl->dwMaxVideoFrameSize || ctrl->dwMaxVideoFrameSize > 8 * 1024 * 1024 ||
         !ctrl->dwMaxPayloadTransferSize || ctrl->dwMaxPayloadTransferSize > 1024 * 1024)
         return UVC_ERROR_INVALID_MODE;
     err = uvc_stream_open_ctrl(dev, stream, ctrl);
     return err ? err : uvc_stream_start(*stream, NULL, NULL, 0);
 }
 
-static void preview(uvc_device_handle_t *dev, NSString *selection, BOOL (^cancelled)(void),
+static void preview(uvc_device_handle_t *dev, NSString *selection, LVFields fields, BOOL (^cancelled)(void),
                     LVStatus status, LVDisplay display, NSMutableString *log) {
     NSArray<LVMode *> *modes = [LVMode fromFormats:uvc_get_format_descs(dev)];
     NSArray *titles = [modes valueForKey:@"title"];
@@ -81,7 +82,11 @@ static void preview(uvc_device_handle_t *dev, NSString *selection, BOOL (^cancel
         uvc_stream_handle_t *stream = NULL;
         uvc_error_t err = openStream(dev, &ctrl, &stream);
         BOOL live = NO;
-        unsigned bad = 0;
+        LVStream stats = {.interval=ctrl.dwFrameInterval, .fields=fields};
+        for (const uvc_format_desc_t *fmt=uvc_get_format_descs(dev);fmt;fmt=fmt->next) {
+            if (fmt->bFormatIndex==ctrl.bFormatIndex) stats.interlaceFlags=fmt->bmInterlaceFlags;
+        }
+        uint32_t previous=0;
         double last = NSProcessInfo.processInfo.systemUptime;
         while (!err && !cancelled()) @autoreleasepool {
             uvc_frame_t *frame = NULL;
@@ -91,42 +96,75 @@ static void preview(uvc_device_handle_t *dev, NSString *selection, BOOL (^cancel
             // Timestamp the completed USB frame before decoding or dispatching it for display.
             CMTime stamp = CMClockGetTime(CMClockGetHostTimeClock());
             if (frame) {
+                ++stats.received;
+                if (frame->sequence>previous) stats.missing+=frame->sequence-previous-1;
+                previous=frame->sequence;
                 struct timespec t;
                 clock_gettime(CLOCK_MONOTONIC, &t);
                 struct timespec end = frame->capture_time_finished;
                 CMTime age = CMTimeMake((t.tv_sec - end.tv_sec)*1000000000LL + t.tv_nsec - end.tv_nsec, 1000000000);
                 if (age.value >= 0 && age.value < 2500000000LL) stamp = CMTimeSubtract(stamp, age);
             }
-            CGImageRef image = LVCreateImage(frame);
+            double start = NSProcessInfo.processInfo.systemUptime;
+            CGImageRef image = frame ? LVCreateImage(frame) : NULL;
             double now = NSProcessInfo.processInfo.systemUptime;
+            if (frame) stats.decodeSeconds+=now-start;
             if (!image) {
-                if (frame) ++bad;
+                if (frame) {
+                    ++stats.invalid;
+                    if (live) display(NULL,stamp,stats,0);
+                }
                 if (now - last > 2.5) err = UVC_ERROR_TIMEOUT;
                 continue;
             }
             if (!live) {
-                [log appendFormat:@"%@ · USB %u B · %u × 100 ns\n",
-                    mode.title, ctrl.dwMaxPayloadTransferSize, ctrl.dwFrameInterval];
-                status(mode.title, log, titles);
+                stats.width=frame->width;
+                stats.height=frame->height;
+                stats.format=frame->frame_format;
+                if (fields>LVMaxFields(stats.interval,stats.interlaceFlags,stats.height)) stats.fields=LVFieldsOff;
+                NSString *type = frame->frame_format==UVC_FRAME_FORMAT_MJPEG ? @"MJPEG" :
+                    frame->frame_format==UVC_FRAME_FORMAT_YUYV ? @"YUY2" : @"UYVY";
+                NSString *actual = [NSString stringWithFormat:@"%@  %u×%u  %.4g fps",type,stats.width,stats.height,
+                    1e7/stats.interval];
+                [log appendFormat:@"%@ · USB %u B · %u × 100 ns\nUVC interlace flags 0x%02x · %@\n",
+                    actual,ctrl.dwMaxPayloadTransferSize,stats.interval,stats.interlaceFlags,
+                    stats.interlaceFlags&2 ? @"single field" :
+                    stats.interlaceFlags&1 ? @"interlaced or variable" : @"no interlace flag"];
+                if (stats.fields!=fields) [log appendString:@"Deinterlacing bypassed for this mode.\n"];
+                status(actual, log, titles);
                 live = YES;
             }
-            display(image, stamp);
+            if (stats.fields) {
+                CGImageRef first=NULL, second=NULL;
+                double begin = NSProcessInfo.processInfo.systemUptime;
+                if (!LVCreateFields(image,stats.fields,&first,&second)) {
+                    CGImageRelease(image);
+                    err = UVC_ERROR_OTHER;
+                    break;
+                }
+                stats.fieldSeconds+=NSProcessInfo.processInfo.systemUptime-begin;
+                CMTime half=CMTimeMake(stats.interval,20000000);
+                display(first,second?CMTimeSubtract(stamp,half):stamp,stats,0);
+                CGImageRelease(first);
+                if (second) {
+                    display(second,stamp,stats,CMTimeGetSeconds(half));
+                    CGImageRelease(second);
+                }
+            } else display(image, stamp, stats, 0);
             CGImageRelease(image);
             last = now;
         }
-        if (stream) uvc_stream_close(stream);
-        if (cancelled()) return;
-        [log appendFormat:@"%@ · invalid frames %u\n", failure(mode.title, err), bad];
-        if (live || err == UVC_ERROR_NO_DEVICE) {
+        [log appendFormat:@"%@ · invalid frames %lu\n", failure(mode.title, err), (unsigned long)stats.invalid];
+        if (!cancelled() && (live || err==UVC_ERROR_NO_DEVICE))
             status(@"Signal lost. Check USB and press Connect.", log, titles);
-            return;
-        }
+        if (stream) uvc_stream_close(stream);
+        if (cancelled() || live || err==UVC_ERROR_NO_DEVICE) return;
         if (err == UVC_ERROR_ACCESS || err == UVC_ERROR_BUSY) break;
     }
     status(@"No frames received. Check power or choose another video mode.", log, titles);
 }
 
-void LVRun(NSString *selection, BOOL (^cancelled)(void), LVStatus status, LVDisplay display) {
+void LVRun(NSString *selection, LVFields fields, BOOL (^cancelled)(void), LVStatus status, LVDisplay display) {
     if (cancelled()) return;
     uvc_context_t *ctx = NULL;
     uvc_error_t err = uvc_init(&ctx, NULL);
@@ -134,7 +172,7 @@ void LVRun(NSString *selection, BOOL (^cancelled)(void), LVStatus status, LVDisp
         status(@"USB is unavailable. Check Dopamine.", failure(@"uvc_init", err), @[]);
         return;
     }
-    NSMutableString *log = [NSMutableString stringWithString:@"LiveView USB · 2.1\n"];
+    NSMutableString *log = [NSMutableString stringWithString:@"AViOS · 3.1\n"];
     libusb_device **usb = NULL;
     ssize_t count = libusb_get_device_list(ctx->usb_ctx, &usb);
     if (count < 0) {
@@ -158,7 +196,7 @@ void LVRun(NSString *selection, BOOL (^cancelled)(void), LVStatus status, LVDisp
         uvc_device_handle_t *dev = NULL;
         err = uvc_open(list[0], &dev);
         if (!err) {
-            preview(dev, selection, cancelled, status, display, log);
+            preview(dev, selection, fields, cancelled, status, display, log);
             uvc_close(dev);
         } else {
             [log appendString:failure(@"uvc_open", err)];

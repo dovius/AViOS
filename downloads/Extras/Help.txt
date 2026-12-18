@@ -1,13 +1,13 @@
-LiveView USB 2.1  |    iPhone 7    |    iOS 15.0.2    |    Dopamine rootless
+AViOS 3.1  |  iPhone 7 and 6s Plus  |  iOS 15  |  Dopamine rootless
 
-Open LiveViewUSB-Guide.pdf first. Only the .deb needs to go on the phone.
-We recorded short clips with video and audio on an iPhone 7 with a Nedis
-VGRRU101BK. Check sync on a longer test recording before copying a full tape.
+Open AViOS-Guide.pdf first. Only the .deb needs to go on the phone.
+LiveView USB users report successful recordings on the above devices.
+AViOS 3.1 still needs a hardware check. Make a short test before a full tape.
 
 INSTALL OR UPDATE
 
-Close LiveView USB. Activate Dopamine.
-Open LiveViewUSB_2.1-1_iphoneos-arm64.deb in Sileo,
+Export important clips. Close AViOS or LiveView USB and activate Dopamine.
+Open AViOS_3.1-1_iphoneos-arm64.deb in Sileo,
 or use Install in Filza. This package updates LiveView USB in place.
 It is independent of the old org.kostyshyn.LiveView package.
 
@@ -18,7 +18,7 @@ dpkg --print-architecture
 
 Only if it prints iphoneos-arm64, use this command.
 
-dpkg -i "/var/mobile/Documents/LiveViewUSB_2.1-1_iphoneos-arm64.deb"
+dpkg -i "/var/mobile/Documents/AViOS_3.1-1_iphoneos-arm64.deb"
 
 Use Sileo if dependencies are missing. Avoid --force-architecture. A warning
 about another package's Maintainer field is separate. Leave dpkg status alone.
@@ -29,7 +29,7 @@ is still missing, run the registration command on the phone.
 
 STORAGE CHECK
 
-Install 2.1 over the existing app. Keep your clips and leave system
+Install 3.1 over the existing app. Keep your clips and leave system
 folder permissions alone. Open Info, even without the camera connected.
 
 Clips · Documents · Ready             The usual folder is writable.
@@ -37,14 +37,14 @@ Clips · Application Support · Ready   The alternate folder is writable.
 
 Both locations are permanent app storage. Clips shows readable movies
 from both. Export via Clips → select a take → Share or Save to Files.
-If both locations fail, make sure the app shows LiveView 2.1, unlock the
+If both locations fail, make sure the app shows AViOS 3.1 in Info, unlock the
 phone and check free space. Keep an Info screenshot with the exact codes.
 Cocoa error 513 indicates a write permission problem. An unsuccessful
 attempt that stopped at folder creation did not start writing a movie.
 
 PICTURE
 
-Unlock the phone. Power the Lightning adapter. Open LiveView USB and tap
+Unlock the phone. Power the Lightning adapter. Open AViOS and tap
 Connect, then Info. Repeat with the Nedis unplugged. A new USB vendor:product
 line identifies the grabber. This check also works without a camera.
 
@@ -69,8 +69,8 @@ RECORDING
 
 Select Audio → USB Audio for white (left) and red (right). Allow microphone
 access. With a live picture, play a tape and check L/R while READY. Sound
-is saved only after Record. Video Only switches the input off. The phone
-does not play the live sound through its speaker.
+is saved only after Record. Video Only switches the input off. Tap the compact
+landscape LCD to switch between time and levels. The timer keeps running.
 
 USB IN      Incoming audio. Watch the bars while playing and pausing.
 USB QUIET   Samples with little or no signal. Check the camera AUDIO OUT
@@ -86,17 +86,69 @@ Info shows the audio input name, channel count, sample rate and codec.
 If iOS exposes no USB sound input, choose iPhone Mic for room sound or
 Video Only for silent movies. The app will not switch inputs on its own.
 
+Audio → Live monitoring starts at Off. Try Headphones only at low volume.
+Confirm Bluetooth or USB headphones in that menu. Always on follows the
+current output with USB audio and can cause feedback. The phone mic always
+needs headphones for live listening. The meters also work with playback off.
+
 Film a clap, tap Stop, then open Clips → select the movie → Play.
-Listen on the phone speaker without Bluetooth. In Audio, add +20 ms if
-you hear the clap first. Subtract 20 ms if you hear it late. Tap the
-number to reset. Changes affect the next take. Compare the start and end
-of a longer take. A fixed delay cannot correct a changing offset.
+Listen on the phone speaker without Bluetooth. Tap Audio → Audio delay.
+Enter whole milliseconds from -500 to +500. Use a positive number if sound
+is early, a negative number if late. Tap Reset for zero. Optional ±20 ms
+buttons are in Info → Settings. Each source remembers its delay for the
+next take. Compare the start and end of a longer take.
+A fixed delay cannot correct a changing offset.
 
 Extras/Sync-Check.mp4 has 12 flashes and 12 soft beeps. Play it on a second
 screen at low volume and film it. Each beep should start as white appears.
 A screen or speaker can add its own delay. Confirm with a physical clap.
 
-Leave LiveView open while recording. Wait for Saved to Clips before
+Optional computer check with Python 3 and FFmpeg
+Set delay to zero. Fill the center of the frame with the screen, record
+one complete playback and export the original. From Extras, run
+
+python3 check-sync.py "/path/to/recording.mov"
+
+The checker looks for 12 flashes and 1 kHz tones in the first 24 seconds.
+Positive results mean late sound. A correction has the opposite sign.
+One frame is about 40 ms at 25 fps. Confirm adjustments on a fresh take.
+
+In Video → Deinterlacing, keep Off on progressive material. Pan slowly across
+vertical edges and choose Check fields while panning. Use both fields only
+if verified motion is interlaced at 25 or 29.97 fps. If motion steps back,
+reverse field order. Native 50 and 59.94 fps stay at the incoming rate.
+
+The LCD shows battery, free space and estimated time. D means dropped
+frames. Warnings at 10% and 5% do not stop the take. If you enable Auto-save
+at 3% under Info → Settings, the app tries to finish while unplugged at
+3% or less. Stop and let the phone cool if a heat warning appears.
+
+LIVE DIAGNOSTICS
+
+Tap Info → Geek Mode. Drag the stats on the picture during preview or REC.
+Tap outside the panel for full screen. The panel stays out of clips and
+stills. To hide it, tap Info → Geek Mode again.
+
+DROP distinguishes missing USB frames, bad images, recorder losses (REC)
+and skipped preview updates (UI). A rising UI count alone can coincide
+with a complete recording. CPU peak uses roughly 250 ms samples. App CPU
+can exceed 100% when using multiple cores. Sys covers the whole device.
+
+In Info → Settings, Performance Logging writes local CSV data every five
+seconds and on capture events. The overlay and logging work independently.
+After a 15–30 minute test, check Last recording in Info. Turn logging off,
+choose Share performance CSV and review timestamps from previous sessions.
+Look for capture_loss rows and compare the changes in counters. A CPU spike
+close to a loss is a clue. Timing alone cannot establish its cause.
+
+A/V trend follows track timestamps. Confirm sync with claps near both ends.
+For a measured change, record one complete playback of Sync-Check.mp4 in
+the first 24 seconds and another in the last 24 seconds of the same take.
+Keep the screen and room dark and quiet around the two playbacks. Run
+
+python3 check-sync.py --drift "/path/to/long recording.mov"
+
+Leave AViOS open while recording. Wait for Saved to Clips before
 disconnecting. The app tries to finish the clip on interruption. A power
 loss, full disk or forced quit can still damage a file. If playback or
 Photos export fails, use Share or Save to Files to keep the original .mov.

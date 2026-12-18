@@ -888,88 +888,40 @@ void LIBUSB_CALL _uvc_stream_callback(struct libusb_transfer *transfer) {
       }
     }
     break;
-  case LIBUSB_TRANSFER_CANCELLED: 
+  case LIBUSB_TRANSFER_CANCELLED:
   case LIBUSB_TRANSFER_ERROR:
-  case LIBUSB_TRANSFER_NO_DEVICE: {
-    int i;
-    UVC_DEBUG("not retrying transfer, status = %d", transfer->status);
-    pthread_mutex_lock(&strmh->cb_mutex);
-
-    /* Mark transfer as deleted. */
-    for(i=0; i < LIBUVC_NUM_TRANSFER_BUFS; i++) {
-      if(strmh->transfers[i] == transfer) {
-        UVC_DEBUG("Freeing transfer %d (%p)", i, transfer);
-        free(transfer->buffer);
-        libusb_free_transfer(transfer);
-        strmh->transfers[i] = NULL;
-        break;
-      }
-    }
-    if(i == LIBUVC_NUM_TRANSFER_BUFS ) {
-      UVC_DEBUG("transfer %p not found; not freeing!", transfer);
-    }
-
+  case LIBUSB_TRANSFER_NO_DEVICE:
     resubmit = 0;
-
-    pthread_cond_broadcast(&strmh->cb_cond);
-    pthread_mutex_unlock(&strmh->cb_mutex);
-
     break;
-  }
   case LIBUSB_TRANSFER_TIMED_OUT:
   case LIBUSB_TRANSFER_STALL:
   case LIBUSB_TRANSFER_OVERFLOW:
     UVC_DEBUG("retrying transfer, status = %d", transfer->status);
     break;
   }
-  
-  if ( resubmit ) {
-    if ( strmh->running ) {
-      int libusbRet = libusb_submit_transfer(transfer);
-      if (libusbRet < 0)
-      {
-        int i;
-        pthread_mutex_lock(&strmh->cb_mutex);
 
-        /* Mark transfer as deleted. */
-        for (i = 0; i < LIBUVC_NUM_TRANSFER_BUFS; i++) {
-          if (strmh->transfers[i] == transfer) {
-            UVC_DEBUG("Freeing failed transfer %d (%p)", i, transfer);
-            free(transfer->buffer);
-            libusb_free_transfer(transfer);
-            strmh->transfers[i] = NULL;
-            break;
-          }
-        }
-        if (i == LIBUVC_NUM_TRANSFER_BUFS) {
-          UVC_DEBUG("failed transfer %p not found; not freeing!", transfer);
-        }
-
-        pthread_cond_broadcast(&strmh->cb_cond);
-        pthread_mutex_unlock(&strmh->cb_mutex);
-      }
-    } else {
-      int i;
-      pthread_mutex_lock(&strmh->cb_mutex);
-
-      /* Mark transfer as deleted. */
-      for(i=0; i < LIBUVC_NUM_TRANSFER_BUFS; i++) {
-        if(strmh->transfers[i] == transfer) {
-          UVC_DEBUG("Freeing orphan transfer %d (%p)", i, transfer);
-          free(transfer->buffer);
-          libusb_free_transfer(transfer);
-          strmh->transfers[i] = NULL;
-          break;
-        }
-      }
-      if(i == LIBUVC_NUM_TRANSFER_BUFS ) {
-        UVC_DEBUG("orphan transfer %p not found; not freeing!", transfer);
-      }
-
-      pthread_cond_broadcast(&strmh->cb_cond);
+  /* Serialize resubmission with cancellation so stop cannot miss an in-flight transfer. */
+  pthread_mutex_lock(&strmh->cb_mutex);
+  if (transfer->status == LIBUSB_TRANSFER_NO_DEVICE)
+    strmh->disconnected = 1;
+  if (resubmit && strmh->running && !strmh->disconnected) {
+    int result = libusb_submit_transfer(transfer);
+    if (!result) {
       pthread_mutex_unlock(&strmh->cb_mutex);
+      return;
+    }
+    if (result == LIBUSB_ERROR_NO_DEVICE) strmh->disconnected = 1;
+  }
+  for (int i = 0; i < LIBUVC_NUM_TRANSFER_BUFS; ++i) {
+    if (strmh->transfers[i] == transfer) {
+      strmh->transfers[i] = NULL;
+      free(transfer->buffer);
+      libusb_free_transfer(transfer);
+      break;
     }
   }
+  pthread_cond_broadcast(&strmh->cb_cond);
+  pthread_mutex_unlock(&strmh->cb_mutex);
 }
 
 /** Begin streaming video from the camera into the callback function.
@@ -1155,6 +1107,7 @@ uvc_error_t uvc_stream_start(
   }
 
   strmh->running = 1;
+  strmh->disconnected = 0;
   strmh->seq = 1;
   strmh->fid = 0;
   strmh->pts = 0;
@@ -1481,7 +1434,7 @@ uvc_error_t uvc_stream_get_frame(uvc_stream_handle_t *strmh,
     _uvc_populate_frame(strmh);
     *frame = &strmh->frame;
     strmh->last_polled_seq = strmh->hold_seq;
-  } else if (timeout_us != -1) {
+  } else if (timeout_us != -1 && !strmh->disconnected) {
     if (timeout_us == 0) {
       pthread_cond_wait(&strmh->cb_cond, &strmh->cb_mutex);
     } else {
@@ -1530,9 +1483,10 @@ uvc_error_t uvc_stream_get_frame(uvc_stream_handle_t *strmh,
     *frame = NULL;
   }
 
+  uvc_error_t result = !*frame && strmh->disconnected ? UVC_ERROR_NO_DEVICE : UVC_SUCCESS;
   pthread_mutex_unlock(&strmh->cb_mutex);
 
-  return UVC_SUCCESS;
+  return result;
 }
 
 /** @brief Stop streaming video
@@ -1563,9 +1517,8 @@ uvc_error_t uvc_stream_stop(uvc_stream_handle_t *strmh) {
   if (!strmh->running)
     return UVC_ERROR_INVALID_PARAM;
 
-  strmh->running = 0;
-
   pthread_mutex_lock(&strmh->cb_mutex);
+  strmh->running = 0;
 
   /* Attempt to cancel any running transfers, we can't free them just yet because they aren't
    *   necessarily completed but they will be free'd in _uvc_stream_callback().

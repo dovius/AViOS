@@ -1,0 +1,194 @@
+#import "Performance.h"
+#include <assert.h>
+
+static void checkDiagnostics(void) {
+    LVStream base={.missing=10,.invalid=5,.previewDrops=17};
+    LVStream stream={.missing=12,.invalid=8,.previewDrops=21};
+    LVLoss lost=LVLossSince(stream,base);
+    assert(lost.usb==2 && lost.invalid==3 && lost.preview==4);
+    lost=LVLossSince(base,stream);
+    assert(!lost.usb && !lost.invalid && !lost.preview);
+    LVSample s={.video=stream,.takeID=3,.take={.frames=26547,.duration=1062,.channels=2,.avTrend=.002},
+        .load={42,183,52},.thermal=NSProcessInfoThermalStateFair};
+    LVSample next=s;
+    ++next.loss.preview;
+    assert(!LVNewLoss(next,s));
+    ++next.take.drops;
+    assert([LVNewLoss(next,s) isEqual:@"writer busy"]);
+    ++next.take.timestampDrops;
+    assert([LVNewLoss(next,s) isEqual:@"video timestamp"]);
+    ++next.take.queueDrops;
+    ++next.take.drops;
+    assert([LVNewLoss(next,s) isEqual:@"queue full"] && !LVWriterDrops(next.take));
+    ++next.loss.invalid;
+    assert([LVNewLoss(next,s) isEqual:@"invalid image"]);
+    ++next.loss.usb;
+    assert([LVNewLoss(next,s) isEqual:@"USB sequence gap"] && !LVNewLoss(next,next));
+    s=next;
+    ++next.take.audioGaps;
+    assert([LVNewLoss(next,s) isEqual:@"audio gap"]);
+    ++next.take.audioDrops;
+    assert([LVNewLoss(next,s) isEqual:@"audio buffer"]);
+    s.takeID++;
+    assert([LVNewLoss(s,next) isEqual:@"USB sequence gap"]);
+    LVRates rates={.inputFPS=25,.displayFPS=24,.recordingFPS=25};
+    NSArray *lines=LVOverlayLines(s,rates);
+    assert(lines.count==5 && [lines[0] containsString:@"REC 17:42 · 26547 fr · fair"]);
+    assert([lines[1] containsString:@"UI 24.0"] && [lines[2] containsString:@"peak 183%"]);
+    assert([lines[3] containsString:@"USB 1  bad 1  REC 2  UI 1"] && [lines[4] containsString:@"+2 ms"]);
+    s.load=(LVLoad){NAN,NAN,NAN};
+    s.take.avTrend=NAN;
+    assert([LVOverlayLines(s,rates)[4] containsString:@"Trend —"]);
+    s.take=(LVTake){0};
+    s.sound=LVVideoOnly;
+    lines=LVOverlayLines(s,LVMeasure(s,s));
+    assert([lines[0] containsString:@"PREVIEW"] && [lines[4] containsString:@"Video only"]);
+    assert([lines[2] containsString:@"App —"] && ![[lines componentsJoinedByString:@""] containsString:@"nan"]);
+    puts("OK   Geek Mode lines, preview-only skips, separate take baselines and loss sources");
+}
+
+int main(void) {
+    @autoreleasepool {
+        checkDiagnostics();
+        assert(LVBatteryWarning(11,10)==10 && LVBatteryWarning(12,9)==10);
+        assert(!LVBatteryWarning(10,9) && !LVBatteryWarning(9,7));
+        assert(LVBatteryWarning(6,5)==5 && LVBatteryWarning(15,4)==5);
+        assert(!LVBatteryWarning(5,3) && !LVBatteryWarning(11,-1));
+        assert(!LVShouldSave(5,NO,YES) && !LVShouldSave(3,NO,NO) && !LVShouldSave(2,YES,YES));
+        assert(LVShouldSave(3,NO,YES) && !LVShouldSave(-1,NO,YES));
+        assert([LVThermalName(NSProcessInfoThermalStateCritical) isEqual:@"critical"]);
+        LVSample s={.video={.received=50,.width=720,.height=480,.format=UVC_FRAME_FORMAT_MJPEG,
+                .interval=400000,.decodeSeconds=.1,.fieldSeconds=.05,.fields=LVTopFirst},
+            .take={.channels=2,.sampleRate=48000,.bits=16},.shown=99,.uptime=700,.session=1,.takeID=1,
+            .load={NAN,NAN,NAN},.outputLatency=NAN,.monitorLead=NAN,.battery=-1,.freeBytes=LVReserve+8000000000LL};
+        assert(fabs(LVRemaining(s)-64000000000./(640*480*16+160000))<.001);
+        s.mjpeg=YES;
+        assert(isnan(LVRemaining(s)));
+        s.bitrate=8000000;
+        assert(LVRemaining(s)==8000);
+        s.freeBytes=LVReserve-1;
+        assert(!LVRemaining(s));
+        s.freeBytes=-1;
+        assert(isnan(LVRemaining(s)));
+        s.bitrate=0;
+        s.mjpeg=NO;
+        NSURL *dir=[[NSURL fileURLWithPath:@".build" isDirectory:YES]
+            URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        NSFileManager *fm=NSFileManager.defaultManager;
+        LVPerformance *log=[[LVPerformance alloc] initWithDirectory:dir];
+        [log log:s mode:@"idle" event:@"disabled"];
+        assert(isnan(log.readLoad.peak));
+        [log setSampling:YES];
+        [log setSampling:YES];
+        [NSThread sleepForTimeInterval:.8];
+        LVLoad cpu=log.readLoad;
+        assert(cpu.app>=0 && cpu.peak>=cpu.app-.001);
+        assert(isnan(cpu.system) || (cpu.system>=0 && cpu.system<=100));
+        [NSThread sleepForTimeInterval:.32];
+        [log setSampling:NO];
+        assert(isnan(log.readLoad.peak));
+        [log setSampling:YES];
+        LVLoad restarted=log.readLoad;
+        assert(isnan(restarted.app) && isnan(restarted.peak) && isnan(restarted.system));
+        [log setSampling:NO];
+        assert(![fm fileExistsAtPath:dir.path]);
+        assert([log start:nil]);
+        assert(![log.legacyURL isEqual:log.url]);
+        NSData *old=[@"previous,columns\n" dataUsingEncoding:NSUTF8StringEncoding];
+        assert([old writeToURL:log.legacyURL atomically:YES]);
+        [log log:s mode:@"preview" event:@"capture_connected"];
+        LVSample next=s;
+        next.uptime+=5;
+        next.shown+=246;
+        next.video.received+=125;
+        next.video.decodeSeconds+=.25;
+        next.video.fieldSeconds+=.125;
+        next.take.frames=249;
+        next.take.drops=6;
+        next.take.queueDrops=3;
+        next.take.timestampDrops=1;
+        next.take.maxWait=.038;
+        next.take.maxSubmit=.0115;
+        next.take.longestInterval=.083;
+        next.take.longestAt=2.5;
+        next.take.avTrend=NAN;
+        next.loss=(LVLoss){1,2,7};
+        next.load=(LVLoad){44,114,42};
+        next.take.duration=4.98;
+        next.take.startedAt=100;
+        next.take.encodeSeconds=.249;
+        next.take.avDelta=-.003;
+        next.battery=73;
+        next.bitrate=5000000;
+        LVRates r=LVMeasure(next,s);
+        assert(r.inputFPS==25 && r.displayFPS==49.2 && r.recordingFPS==49.8);
+        assert(fabs(r.decodeMS-2)<.00001 && fabs(r.fieldMS-1)<.00001 && fabs(r.submitMS-1)<.00001);
+        assert(isnan(LVMeasure(next,next).recordingFPS));
+        [log log:next mode:@"recording" event:@"record_start"];
+        next.uptime+=5;
+        next.take.frames+=250;
+        next.take.duration+=5;
+        next.take.avTrend=.004;
+        [log log:next mode:@"recording" event:@"capture_loss"];
+        next.take.stoppedAt=110;
+        [log log:next mode:@"saving" event:@"record_stop"];
+        [log log:next mode:@"idle" event:@"capture_disconnected"];
+        [log stop];
+        [log log:next mode:@"idle" event:@"disabled"];
+        __block BOOL exported=NO, legacy=NO;
+        [log exportLegacy:YES completion:^(NSURL *copy,NSError *error) {
+            assert(!error && [old isEqual:[NSData dataWithContentsOfURL:copy]]);
+            assert([fm removeItemAtURL:copy error:nil]);
+            legacy=YES;
+        }];
+        [log exportLegacy:NO completion:^(NSURL *copy,NSError *error) {
+            assert(!error && !log.failure && NSThread.isMainThread);
+            assert(![copy isEqual:log.url] && [copy.pathExtension isEqual:@"csv"]);
+            NSString *text=[NSString stringWithContentsOfURL:copy encoding:NSUTF8StringEncoding error:nil];
+            NSArray *lines=[text componentsSeparatedByString:@"\n"];
+            assert(lines.count==7 && ![text containsString:@"disabled"]);
+            NSArray *columns=[lines[0] componentsSeparatedByString:@","];
+            for (int i=1;i<=5;i++) assert([[lines[i] componentsSeparatedByString:@","] count]==columns.count);
+            NSArray *row=[lines[2] componentsSeparatedByString:@","];
+            assert([lines[2] hasPrefix:@"2001-01-01T00:01:40.000Z"] && [lines[4] hasPrefix:@"2001-01-01T00:01:50.000Z"]);
+            NSArray *preview=[lines[1] componentsSeparatedByString:@","];
+            assert([preview[[columns indexOfObject:@"audio_gaps"]] isEqual:@"N/A"]);
+            assert([preview[[columns indexOfObject:@"app_cpu_peak_pct"]] isEqual:@"N/A"]);
+            assert([preview[[columns indexOfObject:@"queue_drops"]] isEqual:@"N/A"]);
+            assert([row[[columns indexOfObject:@"app_cpu_peak_pct"]] doubleValue]==114);
+            assert([row[[columns indexOfObject:@"take_usb_missing"]] integerValue]==1);
+            assert([row[[columns indexOfObject:@"take_invalid"]] integerValue]==2);
+            assert([row[[columns indexOfObject:@"preview_skips"]] integerValue]==7);
+            assert([row[[columns indexOfObject:@"queue_drops"]] integerValue]==3);
+            assert([row[[columns indexOfObject:@"writer_busy"]] integerValue]==2);
+            assert([row[[columns indexOfObject:@"timestamp_drops"]] integerValue]==1);
+            assert([row[[columns indexOfObject:@"max_wait_ms"]] doubleValue]==38);
+            assert([row[[columns indexOfObject:@"max_submit_ms"]] doubleValue]==11.5);
+            assert([row[[columns indexOfObject:@"longest_interval_ms"]] doubleValue]==83);
+            assert([row[[columns indexOfObject:@"longest_at_s"]] doubleValue]==2.5);
+            assert([row[[columns indexOfObject:@"av_end_trend_ms"]] isEqual:@"N/A"]);
+            NSArray *drop=[lines[3] componentsSeparatedByString:@","];
+            assert([lines[3] containsString:@"capture_loss"] && [drop[[columns indexOfObject:@"av_end_trend_ms"]] doubleValue]==4);
+            assert([preview[[columns indexOfObject:@"monitor_lead_ms"]] isEqual:@"N/A"]);
+            assert([row[[columns indexOfObject:@"width"]] integerValue]==720);
+            assert([row[[columns indexOfObject:@"recorded_width"]] integerValue]==640);
+            assert([row[[columns indexOfObject:@"recorded_height"]] integerValue]==480);
+            assert([row[[columns indexOfObject:@"av_end_delta_ms"]] doubleValue]==-3);
+            assert([row[[columns indexOfObject:@"recording_fps"]] doubleValue]==49.8);
+            assert([row[[columns indexOfObject:@"encoder_latency_ms"]] isEqual:@"N/A"]);
+            assert([row[[columns indexOfObject:@"free_bytes"]] isEqual:@"N/A"]);
+            assert([lines[1] containsString:@"capture_connected"] && [lines[5] containsString:@"capture_disconnected"]);
+            assert([fm removeItemAtURL:copy error:nil]);
+            exported=YES;
+        }];
+        NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:5];
+        while (!exported && limit.timeIntervalSinceNow>0)
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        assert(exported && legacy && [old isEqual:[NSData dataWithContentsOfURL:log.legacyURL]]);
+        assert([fm removeItemAtURL:log.url error:nil]);
+        assert([fm createSymbolicLinkAtURL:log.url withDestinationURL:[dir URLByAppendingPathComponent:@"target"] error:nil]);
+        assert(![log start:nil]);
+        assert([fm removeItemAtURL:dir error:nil]);
+        puts("OK   Battery thresholds, reserve and bitrate estimates, frame counters, CSV opt-in, events, N/A, export and symlink protection");
+    }
+}

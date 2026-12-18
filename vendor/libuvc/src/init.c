@@ -87,7 +87,7 @@ void *_uvc_handle_events(void *arg) {
   uvc_context_t *ctx = (uvc_context_t *) arg;
 
   while (!ctx->kill_handler_thread)
-    libusb_handle_events_completed(ctx->usb_ctx, &ctx->kill_handler_thread);
+    libusb_handle_events_completed(ctx->usb_ctx, NULL);
   return NULL;
 }
 
@@ -156,8 +156,8 @@ void uvc_exit(uvc_context_t *ctx) {
  * This should be called at the end of a successful uvc_open if no devices
  * are already open (and being handled).
  */
-void uvc_start_handler_thread(uvc_context_t *ctx) {
-  if (ctx->own_usb_ctx)
-    pthread_create(&ctx->handler_thread, NULL, _uvc_handle_events, (void*) ctx);
+int uvc_start_handler_thread(uvc_context_t *ctx) {
+  ctx->kill_handler_thread = 0;
+  return pthread_create(&ctx->handler_thread, NULL, _uvc_handle_events, (void*) ctx);
 }
 

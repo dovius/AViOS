@@ -40,7 +40,7 @@ flags=(-target arm64-apple-ios15.0 -Os -isysroot "$mac" -Wno-incompatible-sysroo
         -framework AVFoundation -framework CoreVideo -framework CoreMedia -framework CoreText \
         -framework ImageIO -framework Foundation -framework CoreFoundation -framework IOKit -o "$app/LiveViewUSB"
 )
-cp app/Info.plist app/Icon60@*.png "$app/"
+cp app/Info.plist app/*Icon60@*.png "$app/"
 cat vendor/libusb/AUTHORS vendor/libusb/COPYING vendor/libuvc/LICENSE.txt > "$app/Licenses.txt"
 cp package/{control,postinst,prerm} "$work/control/"
 chmod 755 "$work"/control/{postinst,prerm} "$app/LiveViewUSB"
@@ -54,5 +54,6 @@ codesign --verify --strict "$app"
     bsdtar "${opts[@]}" -czf data.tar.gz -C data ./var/jb/Applications/LiveViewUSB.app
     bsdtar --format=arbsd --uid 0 --gid 0 -cf app.deb debian-binary control.tar.gz data.tar.gz
 )
-mv "$work/app.deb" dist/LiveViewUSB_2.1-1_iphoneos-arm64.deb
-shasum -a 256 dist/LiveViewUSB_2.1-1_iphoneos-arm64.deb
+deb="dist/AViOS_$(awk '/^Version:/{print $2}' package/control)_iphoneos-arm64.deb"
+mv "$work/app.deb" "$deb"
+shasum -a 256 "$deb"
